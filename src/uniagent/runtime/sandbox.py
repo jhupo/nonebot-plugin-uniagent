@@ -1,0 +1,119 @@
+import json
+from datetime import timedelta
+from typing import Any
+
+from agents.sandbox import SandboxRunConfig
+from agents.sandbox.session.sandbox_session_state import SandboxSessionState
+from nonebot import logger, require
+from sqlalchemy import delete, select
+
+require("nonebot_plugin_orm")
+
+from nonebot_plugin_orm import get_session
+
+from ..config import Settings, settings
+from ..models import SandboxState, utcnow
+
+
+class SandboxStateStore:
+    """Persist and restore SDK SandboxSessionState records for persistent sandboxes."""
+
+    def __init__(self, cfg: Settings) -> None:
+        self._cfg = cfg
+        self._live_sessions: dict[str, Any] = {}
+
+    async def load_state(self, session_key: str) -> SandboxSessionState | None:
+        if self._cfg.sandbox.mode != "persistent":
+            return None
+        async with get_session() as sess:
+            row = await sess.scalar(
+                select(SandboxState).where(SandboxState.session_key == session_key)
+            )
+            if row is None:
+                return None
+            ttl = self._cfg.sandbox.idle_ttl_seconds
+            if ttl > 0:
+                updated = row.updated_at
+                if updated.tzinfo is None:
+                    updated = updated.replace(tzinfo=utcnow().tzinfo)
+                if utcnow() - updated > timedelta(seconds=ttl):
+                    await sess.delete(row)
+                    await sess.commit()
+                    return None
+            return SandboxSessionState.model_validate_json(row.session_state_json)
+
+    async def save_state(
+        self,
+        session_key: str,
+        agent_name: str,
+        state: SandboxSessionState | dict[str, Any],
+    ) -> None:
+        if self._cfg.sandbox.mode != "persistent":
+            return
+        payload = (
+            state.model_dump_json()
+            if hasattr(state, "model_dump_json")
+            else json.dumps(state, ensure_ascii=False)
+        )
+        now = utcnow()
+        async with get_session() as sess:
+            row = await sess.scalar(
+                select(SandboxState).where(SandboxState.session_key == session_key)
+            )
+            if row is None:
+                sess.add(
+                    SandboxState(
+                        session_key=session_key,
+                        agent_name=agent_name,
+                        session_state_json=payload,
+                        updated_at=now,
+                        created_at=now,
+                    )
+                )
+            else:
+                row.agent_name = agent_name
+                row.session_state_json = payload
+                row.updated_at = now
+            await sess.commit()
+
+    async def make_run_config(self, session_key: str) -> SandboxRunConfig | None:
+        if self._cfg.sandbox.mode != "persistent":
+            return None
+        state = await self.load_state(session_key)
+        if state is None:
+            return None
+        return SandboxRunConfig(session_state=state)
+
+    async def list_states(self) -> list[tuple[str, str]]:
+        async with get_session() as sess:
+            rows = list(
+                (await sess.scalars(select(SandboxState).order_by(SandboxState.session_key))).all()
+            )
+        return [(r.session_key, r.agent_name) for r in rows]
+
+    async def release(self, session_key: str) -> bool:
+        live = self._live_sessions.pop(session_key, None)
+        if live is not None and hasattr(live, "shutdown"):
+            try:
+                await live.shutdown()
+            except Exception as exc:
+                logger.warning(f"[uniagent] failed to shutdown sandbox '{session_key}': {exc}")
+
+        async with get_session() as sess:
+            res = await sess.execute(
+                delete(SandboxState).where(SandboxState.session_key == session_key)
+            )
+            await sess.commit()
+            return bool(res.rowcount)
+
+    async def shutdown_all(self) -> None:
+        for key in list(self._live_sessions):
+            live = self._live_sessions.pop(key, None)
+            if live is not None and hasattr(live, "shutdown"):
+                try:
+                    await live.shutdown()
+                except Exception as exc:
+                    logger.warning(f"[uniagent] sandbox shutdown error '{key}': {exc}")
+
+
+sandbox_store = SandboxStateStore(settings)

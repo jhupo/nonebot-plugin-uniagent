@@ -1,0 +1,76 @@
+{
+  "uniagent": {
+    "plugin": {
+      "name": "UniAgent",
+      "description": "Full-featured OpenAI Agents SDK runtime for NoneBot2.",
+      "usage": "/agent clear|approve|reject|pending|mcp|sandbox"
+    },
+    "cmd": {
+      "agent": {
+        "desc": "Manage agent sessions, HITL approvals, MCP servers, and sandboxes",
+        "example": "/agent pending\n/agent approve ap_123456\n/agent clear --sandbox"
+      },
+      "clear": {
+        "help": "Clear conversation history for the current session",
+        "arg_sandbox": "Also release persistent sandbox state"
+      },
+      "approve": {
+        "help": "Approve a pending tool/MCP execution request and resume",
+        "arg_id": "Approval ID"
+      },
+      "reject": {
+        "help": "Reject a pending tool/MCP execution request",
+        "arg_id": "Approval ID",
+        "arg_reason": "Optional rejection reason"
+      },
+      "pending": {
+        "help": "List pending approval requests for the current session"
+      },
+      "mcp": {
+        "help": "Inspect or reload managed MCP servers",
+        "list": "List configured MCP servers and connection status",
+        "reload": "Reconnect all configured MCP servers"
+      },
+      "sandbox": {
+        "help": "Inspect or release persistent sandbox states",
+        "list": "List active persistent sandbox states",
+        "release": "Release a sandbox state by session key (defaults to current session)"
+      }
+    },
+    "reply": {
+      "busy": "Previous turn is still running for this session. Please wait.",
+      "guardrail_blocked": "Request or output blocked by guardrail: {reason}",
+      "thinking": "Thinking...",
+      "tool_running": "Calling tool: {tool}",
+      "handoff": "Switching to agent: {agent}",
+      "approval_prompt": "Approval required ({id}) to run {kind} '{tool}'.\nArgs: {args}\nUse `/agent approve {id}` or `/agent reject {id}`.",
+      "approved": "Approved {id}; resumed execution.",
+      "rejected": "Rejected {id}; resumed execution.",
+      "pending_empty": "No pending approvals for this session.",
+      "pending_header": "Pending approvals ({count}):",
+      "pending_item": "- {id} | {kind}:{tool} | by={requester}",
+      "session_cleared": "Cleared conversation history for '{session_key}'.",
+      "session_cleared_sandbox": "Cleared conversation history and sandbox state for '{session_key}'.",
+      "mcp_empty": "No MCP servers configured.",
+      "mcp_header": "MCP servers ({active}/{total} active):",
+      "mcp_item": "- {name} [{transport}] => {status}",
+      "mcp_reloaded": "Reloaded MCP servers ({active}/{total} active).",
+      "sandbox_empty": "No persistent sandbox states stored.",
+      "sandbox_header": "Persistent sandbox states ({count}):",
+      "sandbox_item": "- {session_key} (agent={agent})",
+      "sandbox_released": "Released sandbox state for '{session_key}'.",
+      "sandbox_not_found": "No sandbox state found for '{session_key}'.",
+      "artifact_too_large": "Generated file '{name}' ({size} bytes) exceeds platform upload limit.",
+      "error_generic": "Agent execution failed: {detail}"
+    },
+    "error": {
+      "internal_error": "Internal agent error: {detail}",
+      "approval_not_found": "Approval '{approval_id}' does not exist.",
+      "approval_already_resolved": "Approval '{approval_id}' was already resolved ({status}).",
+      "approval_expired": "Approval '{approval_id}' has expired.",
+      "approval_scope_denied": "Approval '{approval_id}' belongs to another session (requires uniagent.admin).",
+      "resumable_agent_missing": "Agent '{key}' for approval '{approval_id}' is not bound for cross-restart resumption.",
+      "file_too_large": "File size ({size} bytes) exceeds maximum allowed ({limit} bytes)."
+    }
+  }
+}

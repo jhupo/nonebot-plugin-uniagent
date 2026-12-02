@@ -1,0 +1,158 @@
+from typing import Any
+
+from agents import (
+    AsyncOpenAI,
+    ModelProvider,
+    MultiProvider,
+    OpenAIProvider,
+    RunConfig,
+)
+from agents.models.multi_provider import MultiProviderMap
+
+from ..config import ProviderProfile, Settings, settings
+from ..context import TurnContext
+
+
+def _create_provider(profile: ProviderProfile) -> ModelProvider:
+    api_key = profile.api_key.get_secret_value() if profile.api_key else None
+    if profile.kind == "openai":
+        client = (
+            AsyncOpenAI(
+                api_key=api_key,
+                base_url=profile.base_url,
+                default_headers=profile.headers or None,
+            )
+            if profile.headers
+            else None
+        )
+        return OpenAIProvider(
+            api_key=None if client else api_key,
+            base_url=None if client else profile.base_url,
+            openai_client=client,
+            use_responses=True,
+            use_responses_websocket=profile.use_responses_websocket,
+        )
+
+    if profile.kind == "chat_completions":
+        client = (
+            AsyncOpenAI(
+                api_key=api_key,
+                base_url=profile.base_url,
+                default_headers=profile.headers or None,
+            )
+            if profile.headers
+            else None
+        )
+        return OpenAIProvider(
+            api_key=None if client else api_key,
+            base_url=None if client else profile.base_url,
+            openai_client=client,
+            use_responses=False,
+        )
+
+    if profile.kind == "litellm":
+        from agents.extensions.models.litellm_provider import LitellmProvider
+
+        return LitellmProvider()
+
+    if profile.kind == "any_llm":
+        from agents.extensions.models.any_llm_provider import AnyLLMProvider
+
+        return AnyLLMProvider()
+
+    raise ValueError(f"Unsupported provider kind: {profile.kind}")
+
+
+class ProviderRegistry:
+    """Assemble and expose an SDK MultiProvider from Settings and custom registrations."""
+
+    def __init__(self, cfg: Settings) -> None:
+        self._cfg = cfg
+        self._custom: dict[str, ModelProvider] = {}
+        self._cached: MultiProvider | None = None
+
+    def register(self, prefix: str, provider: ModelProvider) -> None:
+        clean = prefix.strip().lower()
+        if not clean:
+            raise ValueError("Provider prefix must be non-empty.")
+        self._custom[clean] = provider
+        self._cached = None
+
+    def get_multi_provider(self) -> MultiProvider:
+        if self._cached is not None:
+            return self._cached
+
+        pmap = MultiProviderMap()
+        default_profile = self._cfg.providers.get("default")
+
+        for name, profile in self._cfg.providers.items():
+            if name == "default":
+                continue
+            pmap.add_provider(name, _create_provider(profile))
+
+        for prefix, provider in self._custom.items():
+            pmap.add_provider(prefix, provider)
+
+        default_key = (
+            default_profile.api_key.get_secret_value()
+            if default_profile and default_profile.api_key
+            else None
+        )
+        default_base = default_profile.base_url if default_profile else None
+        default_use_responses = (
+            False
+            if default_profile and default_profile.kind == "chat_completions"
+            else None
+        )
+        default_ws = default_profile.use_responses_websocket if default_profile else False
+
+        self._cached = MultiProvider(
+            provider_map=pmap,
+            openai_api_key=default_key,
+            openai_base_url=default_base,
+            openai_use_responses=default_use_responses,
+            openai_use_responses_websocket=default_ws,
+        )
+        return self._cached
+
+    def make_run_config(
+        self,
+        *,
+        context: TurnContext | None = None,
+        workflow_name: str = "uniagent",
+        model: str | None = None,
+        sandbox: Any = None,
+        overrides: RunConfig | dict[str, Any] | None = None,
+    ) -> RunConfig:
+        if isinstance(overrides, RunConfig):
+            return overrides
+
+        extra = dict(overrides) if isinstance(overrides, dict) else {}
+        trace_meta: dict[str, Any] = {}
+        group_id: str | None = None
+        if context is not None:
+            group_id = context.session_key
+            if context.perm is not None:
+                trace_meta["user_id"] = context.perm.user_id or ""
+                trace_meta["scene_id"] = context.perm.scene_id or ""
+                trace_meta["scope"] = context.perm.scope or ""
+        if "trace_metadata" in extra and isinstance(extra["trace_metadata"], dict):
+            trace_meta.update(extra.pop("trace_metadata"))
+
+        return RunConfig(
+            model=extra.pop("model", model or self._cfg.default_model),
+            model_provider=extra.pop("model_provider", self.get_multi_provider()),
+            tracing_disabled=extra.pop("tracing_disabled", not self._cfg.tracing.enabled),
+            trace_include_sensitive_data=extra.pop(
+                "trace_include_sensitive_data",
+                self._cfg.tracing.include_sensitive_data,
+            ),
+            workflow_name=extra.pop("workflow_name", workflow_name),
+            group_id=extra.pop("group_id", group_id),
+            trace_metadata=trace_meta or None,
+            sandbox=extra.pop("sandbox", sandbox),
+            **extra,
+        )
+
+
+provider_registry = ProviderRegistry(settings)

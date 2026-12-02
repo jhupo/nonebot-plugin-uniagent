@@ -1,0 +1,76 @@
+{
+  "uniagent": {
+    "plugin": {
+      "name": "UniAgent",
+      "description": "基于 OpenAI Agents SDK 的全功能 NoneBot2 智能体运行时插件。",
+      "usage": "/agent clear|approve|reject|pending|mcp|sandbox"
+    },
+    "cmd": {
+      "agent": {
+        "desc": "管理智能体会话、人工审批、MCP 服务与沙箱状态",
+        "example": "/agent pending\n/agent approve ap_123456\n/agent clear --sandbox"
+      },
+      "clear": {
+        "help": "清空当前会话的对话历史",
+        "arg_sandbox": "同时释放持久化沙箱状态"
+      },
+      "approve": {
+        "help": "批准挂起的工具或 MCP 调用并断点续跑",
+        "arg_id": "审批单号"
+      },
+      "reject": {
+        "help": "拒绝挂起的工具或 MCP 调用",
+        "arg_id": "审批单号",
+        "arg_reason": "可选拒绝原因"
+      },
+      "pending": {
+        "help": "查看当前会话待处理的审批单"
+      },
+      "mcp": {
+        "help": "查看或重载托管的 MCP 服务器",
+        "list": "列出所有已配置的 MCP 服务器与连接状态",
+        "reload": "重新连接全部 MCP 服务器"
+      },
+      "sandbox": {
+        "help": "查看或释放持久化沙箱状态",
+        "list": "列出当前持久化沙箱记录",
+        "release": "按会话键释放沙箱状态（默认当前会话）"
+      }
+    },
+    "reply": {
+      "busy": "当前会话上一轮任务仍在执行中，请稍候。",
+      "guardrail_blocked": "请求或输出已被安全护栏拦截：{reason}",
+      "thinking": "思考中...",
+      "tool_running": "正在调用工具：{tool}",
+      "handoff": "已转交给智能体：{agent}",
+      "approval_prompt": "待审批（{id}）：请求执行 {kind} `{tool}`。\n参数：{args}\n请回复 `/agent approve {id}` 同意或 `/agent reject {id}` 拒绝。",
+      "approved": "已批准 {id}，已恢复执行。",
+      "rejected": "已拒绝 {id}，已恢复执行。",
+      "pending_empty": "当前会话没有待处理审批单。",
+      "pending_header": "待处理审批单（共 {count} 条）：",
+      "pending_item": "- {id} | {kind}:{tool} | 发起人={requester}",
+      "session_cleared": "已清空会话 `{session_key}` 的对话历史。",
+      "session_cleared_sandbox": "已清空会话 `{session_key}` 的对话历史并释放沙箱。",
+      "mcp_empty": "尚未配置任何 MCP 服务器。",
+      "mcp_header": "MCP 服务器状态（在线 {active}/{total}）：",
+      "mcp_item": "- {name} [{transport}] => {status}",
+      "mcp_reloaded": "已重载 MCP 服务器（在线 {active}/{total}）。",
+      "sandbox_empty": "当前没有持久化沙箱状态。",
+      "sandbox_header": "持久化沙箱列表（共 {count} 条）：",
+      "sandbox_item": "- {session_key} (agent={agent})",
+      "sandbox_released": "已释放会话 `{session_key}` 的沙箱状态。",
+      "sandbox_not_found": "未找到会话 `{session_key}` 的沙箱状态。",
+      "artifact_too_large": "生成的文件 `{name}`（{size} 字节）超出平台上传大小限制。",
+      "error_generic": "智能体执行失败：{detail}"
+    },
+    "error": {
+      "internal_error": "智能体内部错误：{detail}",
+      "approval_not_found": "审批单 `{approval_id}` 不存在。",
+      "approval_already_resolved": "审批单 `{approval_id}` 已处理（状态：{status}）。",
+      "approval_expired": "审批单 `{approval_id}` 已过期。",
+      "approval_scope_denied": "审批单 `{approval_id}` 属于其他会话，跨会话审批需要 `uniagent.admin` 权限。",
+      "resumable_agent_missing": "审批单 `{approval_id}` 对应的智能体 `{key}` 未通过 bind_resumable 绑定，重启后无法恢复。",
+      "file_too_large": "文件大小（{size} 字节）超出允许上限（{limit} 字节）。"
+    }
+  }
+}

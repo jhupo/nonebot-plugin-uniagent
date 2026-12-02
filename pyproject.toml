@@ -1,0 +1,88 @@
+[build-system]
+requires = ["hatchling>=1.24.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nonebot-plugin-uniagent"
+version = "0.1.0"
+description = "Full-featured OpenAI Agents SDK runtime and multi-agent orchestration plugin for NoneBot2."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10,<3.14"
+keywords = [
+    "nonebot",
+    "nonebot2",
+    "plugin",
+    "openai-agents",
+    "agent",
+    "llm",
+    "mcp",
+    "sandbox",
+    "hitl",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AsyncIO",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+dependencies = [
+    "nonebot2>=2.5.0,<3.0.0",
+    "openai-agents>=0.1.0",
+    "nonebot-plugin-alconna>=0.59.0",
+    "arclet-alconna>=1.8.44,<2.0.0",
+    "nonebot-plugin-orm>=0.7.5",
+    "nonebot-plugin-uniperm>=0.1.2",
+    "sqlalchemy>=2.0.0",
+    "pydantic>=2.0.0",
+    "tarina>=0.6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/jhupo/nonebot-plugin-uniagent"
+Repository = "https://github.com/jhupo/nonebot-plugin-uniagent"
+
+[project.optional-dependencies]
+litellm = [
+    "openai-agents[litellm]>=0.1.0",
+]
+redis = [
+    "openai-agents[redis]>=0.1.0",
+]
+voice = [
+    "openai-agents[voice]>=0.1.0",
+]
+docker = [
+    "docker>=7.0.0",
+]
+sqlite = [
+    "aiosqlite>=0.20.0",
+]
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.9.0",
+    "aiosqlite>=0.20.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/uniagent"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E402"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
