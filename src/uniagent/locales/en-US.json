@@ -3,7 +3,7 @@
     "plugin": {
       "name": "UniAgent",
       "description": "Full-featured OpenAI Agents SDK runtime for NoneBot2.",
-      "usage": "/agent status|session|model|clear|approve|reject|pending|mcp|tool|skill|sandbox"
+      "usage": "/agent status|session|model|route|bind|clear|approve|reject|pending|mcp|tool|skill|sandbox"
     },
     "cmd": {
       "agent": {
@@ -58,19 +58,40 @@
         "arg_command": "Executable command (for stdio, SUPERUSER only)"
       },
       "tool": {
-        "help": "Manage runtime tool enablement and HITL approval policies",
+        "help": "Manage runtime tool enablement, permissions, and HITL approval policies",
         "list": "List observed tools and active policies for this session",
         "enable": "Enable a tool for this session or globally",
         "disable": "Disable a tool for this session or globally",
         "approval": "Set dynamic approval policy (on|off|default) for a tool",
+        "perm": "Bind or clear a uniperm permission node for a tool",
         "arg_global": "Apply policy globally instead of current session"
       },
+      "route": {
+        "help": "Manage mounted business plugin agents and scene routing",
+        "list": "List mounted business agents, permissions, and pin state",
+        "pin": "Pin this session directly to a mounted business agent",
+        "unpin": "Unpin this session back to automatic intent routing",
+        "enable": "Enable a mounted business agent for this session or globally",
+        "disable": "Disable a mounted business agent for this session or globally",
+        "arg_global": "Apply policy globally instead of current session"
+      },
+      "bind": {
+        "help": "Bind MCP servers, skills, or pooled tools to specific agents or sandboxes",
+        "list": "List active resource bindings for this session",
+        "add": "Bind an MCP server, skill, or pooled tool to an agent",
+        "remove": "Remove a resource binding from an agent",
+        "arg_agent": "Target agent key or '*' for all agents (default '*')",
+        "arg_perm": "Optional uniperm node required to use this binding",
+        "arg_global": "Apply binding globally instead of current session"
+      },
       "skill": {
-        "help": "Manage discovered SKILL.md skills",
+        "help": "Manage discovered SKILL.md skills (progressive disclosure)",
         "list": "List discovered skills and active status",
-        "enable": "Enable a skill for this session or globally",
-        "disable": "Disable a skill for this session or globally",
+        "enable": "Enable a skill for an agent or all agents",
+        "disable": "Disable a skill for an agent or all agents",
+        "perm": "Bind or clear a uniperm permission node for a skill",
         "reload": "Rescan skill directories from disk",
+        "arg_agent": "Target agent key or '*' for all agents (default '*')",
         "arg_global": "Apply policy globally instead of current session"
       },
       "sandbox": {
@@ -118,12 +139,26 @@
       "mcp_reloaded": "Reloaded MCP servers ({active}/{total} active).",
       "tool_empty": "No tools observed or configured yet.",
       "tool_header": "Tools for '{scope}' ({count}):",
-      "tool_item": "- {name} | enabled={enabled} | approval={approval}",
-      "tool_updated": "Tool '{name}' updated for scope '{scope}' (enabled={enabled}, approval={approval}).",
+      "tool_item": "- {name} | enabled={enabled} | approval={approval} | perm={perm}",
+      "tool_updated": "Tool '{name}' updated for scope '{scope}' (enabled={enabled}, approval={approval}, perm={perm}).",
+      "route_empty": "No business agents mounted yet.",
+      "route_header": "Mounted agents for '{scope}' (pin={pin}, count={count}):",
+      "route_item": "- {agent_key} [{mode}] | enabled={enabled} | perm={perm} | {desc}",
+      "route_pinned": "Pinned session '{session_key}' to agent '{agent_key}'.",
+      "route_unpinned": "Unpinned session '{session_key}'; automatic routing restored.",
+      "route_not_pinned": "Session '{session_key}' is not currently pinned.",
+      "route_not_found": "Mounted agent '{agent_key}' not found.",
+      "route_updated": "Mounted agent '{agent_key}' updated for scope '{scope}' (enabled={enabled}).",
+      "bind_empty": "No resource bindings configured for '{scope}'.",
+      "bind_header": "Resource bindings for '{scope}' ({count}):",
+      "bind_item": "- [{kind}] {name} -> agent={target} | enabled={enabled} | perm={perm}",
+      "bind_added": "Bound {kind} '{name}' to agent '{target}' in scope '{scope}' (perm={perm}).",
+      "bind_removed": "Removed binding {kind} '{name}' from agent '{target}' in scope '{scope}'.",
+      "bind_not_found": "No binding found for {kind} '{name}' on agent '{target}' in scope '{scope}'.",
       "skill_empty": "No skills discovered in configured directories.",
       "skill_header": "Skills for '{scope}' ({count}):",
-      "skill_item": "- {name} | enabled={enabled} | {desc}",
-      "skill_updated": "Skill '{name}' updated for scope '{scope}' (enabled={enabled}).",
+      "skill_item": "- {name} | enabled={enabled} | perm={perm} | {desc}",
+      "skill_updated": "Skill '{name}' updated for agent '{target}' in scope '{scope}' (enabled={enabled}, perm={perm}).",
       "skill_reloaded": "Reloaded {count} skill(s) from disk.",
       "sandbox_empty": "No persistent sandbox states stored.",
       "sandbox_header": "Persistent sandbox states ({count}):",

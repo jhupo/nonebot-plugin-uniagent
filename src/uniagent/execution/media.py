@@ -7,7 +7,7 @@ from agents.items import ToolCallOutputItem
 from agents.result import RunResultBase
 
 from ..config import plugin_config
-from ..context import TurnContext
+from ..context import TurnContext, is_group_context, sender_label
 from ..exceptions import FileTooLargeError
 from ..types import OutputArtifact
 
@@ -88,22 +88,71 @@ async def _download_segment_bytes(
     return None
 
 
+def should_tag_group_sender(context: TurnContext | None, explicit: bool | None = None) -> bool:
+    if explicit is not None:
+        return explicit and is_group_context(context)
+    return (
+        plugin_config.uniagent_tag_group_sender
+        and plugin_config.uniagent_session_isolation == "scene"
+        and is_group_context(context)
+    )
+
+
+def format_sender_tag(context: TurnContext | None) -> str:
+    return f"[Sender: {sender_label(context)}] "
+
+
+def merge_inputs(inputs: list[Any]) -> Any:
+    """Merge multiple text or multimodal SDK input payloads in chronological order."""
+    if not inputs:
+        return ""
+    if len(inputs) == 1:
+        return inputs[0]
+
+    has_multimodal = any(isinstance(item, list) for item in inputs)
+    if not has_multimodal:
+        lines = [f"[Message {idx}] {str(item)}" for idx, item in enumerate(inputs, start=1)]
+        return "\n".join(lines)
+
+    merged_content: list[dict[str, Any]] = []
+    for idx, item in enumerate(inputs, start=1):
+        if isinstance(item, str):
+            merged_content.append({"type": "input_text", "text": f"[Message {idx}] {item}"})
+        elif isinstance(item, list):
+            for entry in item:
+                if isinstance(entry, dict) and isinstance(entry.get("content"), list):
+                    for part in entry["content"]:
+                        if isinstance(part, dict) and part.get("type") == "input_text":
+                            txt = str(part.get("text") or "")
+                            merged_content.append(
+                                {"type": "input_text", "text": f"[Message {idx}] {txt}"}
+                            )
+                        elif isinstance(part, dict):
+                            merged_content.append(part)
+        else:
+            merged_content.append({"type": "input_text", "text": f"[Message {idx}] {item!s}"})
+    return [{"role": "user", "content": merged_content}]
+
+
 async def prepare_input(
     source: Any,
     *,
     context: TurnContext | None = None,
     max_file_bytes: int | None = None,
+    tag_sender: bool | None = None,
 ) -> str | list[dict[str, Any]]:
     """Convert text, UniMessage, or adapter Message into SDK input items with attachment guard."""
+    prefix = format_sender_tag(context) if should_tag_group_sender(context, tag_sender) else ""
     if isinstance(source, str):
-        return source
+        return f"{prefix}{source}" if prefix and source else source
 
     limit = plugin_config.uniagent_max_file_bytes if max_file_bytes is None else max_file_bytes
     text_parts: list[str] = []
     content_items: list[dict[str, Any]] = []
 
     if not hasattr(source, "__iter__"):
-        return str(source)
+        raw_str = str(source)
+        return f"{prefix}{raw_str}" if prefix and raw_str else raw_str
 
     for seg in source:
         seg_type = str(getattr(seg, "type", "")).lower()
@@ -147,6 +196,8 @@ async def prepare_input(
             text_parts.append(f"[Attached {seg_type}: {name}]")
 
     merged_text = "\n".join(part for part in text_parts if part).strip()
+    if prefix and merged_text:
+        merged_text = f"{prefix}{merged_text}"
     if not content_items:
         return merged_text
 

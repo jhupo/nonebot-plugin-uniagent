@@ -138,6 +138,35 @@ class SessionManager:
             removed += 1
         return removed
 
+    async def sanitize_trailing_calls(self, session_key: str) -> int:
+        """Remove dangling trailing function_call items lacking outputs to prevent API 400s."""
+        sess = await self.get_session(session_key)
+        items = await sess.get_items()
+        if not items:
+            return 0
+
+        answered_ids: set[str] = set()
+        for item in items:
+            if isinstance(item, dict) and item.get("type") == "function_call_output":
+                cid = item.get("call_id")
+                if isinstance(cid, str) and cid:
+                    answered_ids.add(cid)
+
+        removed = 0
+        for item in reversed(items):
+            if not isinstance(item, dict):
+                break
+            if item.get("type") == "function_call":
+                cid = item.get("call_id")
+                if isinstance(cid, str) and cid not in answered_ids:
+                    popped = await sess.pop_item()
+                    if popped is None:
+                        break
+                    removed += 1
+                    continue
+            break
+        return removed
+
     async def list_sessions(self) -> list[tuple[str, int]]:
         """List stored sessions and their message counts when supported by the backend."""
         backend = self._cfg.uniagent_session_backend

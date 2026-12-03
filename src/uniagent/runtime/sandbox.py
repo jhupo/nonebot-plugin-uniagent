@@ -1,5 +1,7 @@
+import asyncio
+import contextlib
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from agents.result import RunResultBase
@@ -14,11 +16,13 @@ from ..models import SandboxState, utcnow
 
 
 class SandboxStateStore:
-    """Persist and restore SDK SandboxSessionState records for persistent sandboxes."""
+    """Persist, restore, and idle-reap SDK SandboxSessionState records."""
 
     def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
         self._live_sessions: dict[str, Any] = {}
+        self._live_last_used: dict[str, datetime] = {}
+        self._reaper_task: asyncio.Task[None] | None = None
 
     async def load_state(self, session_key: str) -> SandboxSessionState | None:
         if self._cfg.uniagent_sandbox_mode != "persistent":
@@ -86,6 +90,7 @@ class SandboxStateStore:
         live = getattr(result, "_sandbox_session", None)
         if live is not None:
             self._live_sessions[session_key] = live
+            self._live_last_used[session_key] = utcnow()
             live_state = getattr(live, "state", None)
             if live_state is not None:
                 await self.save_state(session_key, agent_name, live_state)
@@ -99,11 +104,61 @@ class SandboxStateStore:
             return None
         live = self._live_sessions.get(session_key)
         if live is not None:
+            self._live_last_used[session_key] = utcnow()
             return SandboxRunConfig(session=live)
         state = await self.load_state(session_key)
         if state is None:
             return None
         return SandboxRunConfig(session_state=state)
+
+    async def reap_idle(self) -> int:
+        """Shutdown live in-process sandbox sessions idle past uniagent_sandbox_idle_ttl."""
+        ttl = self._cfg.uniagent_sandbox_idle_ttl
+        if ttl <= 0:
+            return 0
+        now = utcnow()
+        expired = [
+            key
+            for key, last_used in list(self._live_last_used.items())
+            if now - last_used > timedelta(seconds=ttl)
+        ]
+        reaped = 0
+        for key in expired:
+            self._live_last_used.pop(key, None)
+            live = self._live_sessions.pop(key, None)
+            if live is not None and hasattr(live, "shutdown"):
+                try:
+                    await live.shutdown()
+                    reaped += 1
+                except Exception as exc:
+                    logger.warning(f"[uniagent] failed to reap idle sandbox '{key}': {exc}")
+            elif live is not None:
+                reaped += 1
+        return reaped
+
+    def start_reaper(self) -> None:
+        """Start background idle-sandbox reaper when persistent mode and TTL are enabled."""
+        if (
+            self._cfg.uniagent_sandbox_mode != "persistent"
+            or self._cfg.uniagent_sandbox_idle_ttl <= 0
+            or (self._reaper_task is not None and not self._reaper_task.done())
+        ):
+            return
+        interval = max(10, min(60, self._cfg.uniagent_sandbox_idle_ttl // 2 or 10))
+
+        async def _loop() -> None:
+            while True:
+                await asyncio.sleep(interval)
+                await self.reap_idle()
+
+        self._reaper_task = asyncio.create_task(_loop())
+
+    async def stop_reaper(self) -> None:
+        if self._reaper_task is not None and not self._reaper_task.done():
+            self._reaper_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._reaper_task
+        self._reaper_task = None
 
     async def list_states(self) -> list[tuple[str, str]]:
         async with get_session() as sess:
@@ -113,6 +168,7 @@ class SandboxStateStore:
         return [(r.session_key, r.agent_name) for r in rows]
 
     async def release(self, session_key: str) -> bool:
+        self._live_last_used.pop(session_key, None)
         live = self._live_sessions.pop(session_key, None)
         if live is not None and hasattr(live, "shutdown"):
             try:
@@ -128,6 +184,8 @@ class SandboxStateStore:
             return bool(res.rowcount)
 
     async def shutdown_all(self) -> None:
+        await self.stop_reaper()
+        self._live_last_used.clear()
         for key in list(self._live_sessions):
             live = self._live_sessions.pop(key, None)
             if live is not None and hasattr(live, "shutdown"):

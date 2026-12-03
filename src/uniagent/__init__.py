@@ -15,13 +15,16 @@ from .commands import (
     agent_alc,
     agent_cmd,
     dispatch_agent,
+    format_agent_help,
 )
 from .config import Config, MCPServerProfile, ProviderProfile, plugin_config
 from .context import (
     TurnContext,
     TurnCtx,
+    check_turn_perm,
     derive_session_key,
     get_turn_context,
+    perm_enabled,
     resolve_turn_context,
 )
 from .exceptions import (
@@ -50,14 +53,27 @@ from .execution import (
 )
 from .i18n import t
 from .runtime import (
+    MountedAgent,
+    RoutingStrategy,
+    ScopedLazySkillSource,
+    SDKRouterStrategy,
     SkillSpec,
+    agent_router,
+    binding_service,
     configure_tracing,
     mcp_registry,
     mcp_servers,
+    mount_agent,
     policy_manager,
     register_provider,
+    register_tool,
     register_trace_processor,
+    resolve_agent,
     sandbox_store,
+    set_routing_strategy,
+    skill_catalog,
+    unmount_agent,
+    unregister_tool,
 )
 from .types import ApprovalSummary, OutputArtifact, TurnOutcome, TurnStatus, TurnStream
 
@@ -79,7 +95,8 @@ _driver = get_driver()
 @_driver.on_startup
 async def _on_startup() -> None:
     await mcp_registry.startup()
-    policy_manager.reload_skills()
+    skill_catalog.reload()
+    sandbox_store.start_reaper()
 
 
 @_driver.on_shutdown
@@ -99,6 +116,7 @@ __all__ = [
     "FileTooLargeError",
     "InvalidCommandArgError",
     "MCPServerProfile",
+    "MountedAgent",
     "OutputArtifact",
     "PERM_AGENT_ADMIN",
     "PERM_AGENT_APPROVE",
@@ -107,6 +125,9 @@ __all__ = [
     "PlainChunkRenderer",
     "ProviderProfile",
     "ResumableAgentMissingError",
+    "RoutingStrategy",
+    "SDKRouterStrategy",
+    "ScopedLazySkillSource",
     "SkillSpec",
     "StdioMCPForbiddenError",
     "StreamRenderer",
@@ -117,22 +138,34 @@ __all__ = [
     "TurnStream",
     "agent_alc",
     "agent_cmd",
+    "agent_router",
     "approve",
     "bind_resumable",
+    "binding_service",
+    "check_turn_perm",
     "derive_session_key",
     "dispatch_agent",
+    "format_agent_help",
     "get_turn_context",
     "mcp_servers",
+    "mount_agent",
     "on_completed",
+    "perm_enabled",
     "plugin_config",
     "policy_manager",
     "prepare_input",
     "register_provider",
     "register_renderer",
+    "register_tool",
     "register_trace_processor",
     "reject",
     "reply",
+    "resolve_agent",
     "resolve_turn_context",
     "run",
+    "set_routing_strategy",
+    "skill_catalog",
     "stream",
+    "unmount_agent",
+    "unregister_tool",
 ]

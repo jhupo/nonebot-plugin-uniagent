@@ -39,7 +39,16 @@ class Config(BaseModel):
     uniagent_tracing_api_key: SecretStr | None = None
     uniagent_tracing_sensitive_data: bool = True
     uniagent_max_turns: int = Field(default=20, ge=1)
-    uniagent_concurrency: Literal["queue", "reject", "cancel_previous"] = "queue"
+    uniagent_concurrency: Literal["queue", "reject", "cancel_previous", "coalesce"] = "queue"
+    uniagent_max_concurrency: int = Field(default=16, ge=0)
+    uniagent_max_queue_size: int = Field(default=3, ge=0)
+    uniagent_debounce_ms: int = Field(default=0, ge=0)
+    uniagent_coalesce_scope: Literal["user", "session"] = "user"
+    uniagent_coalesce_max: int = Field(default=10, ge=1)
+    uniagent_tag_group_sender: bool = True
+    uniagent_router_model: str | None = None
+    uniagent_default_agent_perm: Literal["allow", "deny"] = "allow"
+    uniagent_auto_chat: bool = False
     uniagent_approval_ttl: int = Field(default=1800, ge=60)
     uniagent_session_backend: Literal[
         "sqlalchemy",

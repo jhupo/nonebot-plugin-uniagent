@@ -44,6 +44,15 @@ def _flag_global(help_key: str) -> Option:
     )
 
 
+def _opt_agent(help_key: str) -> Option:
+    return Option(
+        "--agent",
+        Args["agent", str],
+        dest="target_agent",
+        help_text=t(help_key),
+    )
+
+
 def _flag_sandbox() -> Option:
     return Option(
         "--sandbox",
@@ -135,7 +144,58 @@ TOOL_SUB = Subcommand(
         _flag_global("cmd.tool.arg_global"),
         help_text=t("cmd.tool.approval"),
     ),
+    Subcommand(
+        "perm",
+        Args["name", str]["node", str],
+        _flag_global("cmd.tool.arg_global"),
+        help_text=t("cmd.tool.perm"),
+    ),
     help_text=t("cmd.tool.help"),
+)
+
+ROUTE_SUB = Subcommand(
+    "route",
+    Subcommand("list", help_text=t("cmd.route.list")),
+    Subcommand("pin", Args["key", str], help_text=t("cmd.route.pin")),
+    Subcommand("unpin", help_text=t("cmd.route.unpin")),
+    Subcommand(
+        "enable",
+        Args["key", str],
+        _flag_global("cmd.route.arg_global"),
+        help_text=t("cmd.route.enable"),
+    ),
+    Subcommand(
+        "disable",
+        Args["key", str],
+        _flag_global("cmd.route.arg_global"),
+        help_text=t("cmd.route.disable"),
+    ),
+    help_text=t("cmd.route.help"),
+)
+
+BIND_SUB = Subcommand(
+    "bind",
+    Subcommand(
+        "list",
+        _opt_agent("cmd.bind.arg_agent"),
+        help_text=t("cmd.bind.list"),
+    ),
+    Subcommand(
+        "add",
+        Args["kind", Literal["mcp", "skill", "tool"]]["name", str],
+        _opt_agent("cmd.bind.arg_agent"),
+        Option("--perm", Args["node", str], help_text=t("cmd.bind.arg_perm")),
+        _flag_global("cmd.bind.arg_global"),
+        help_text=t("cmd.bind.add"),
+    ),
+    Subcommand(
+        "remove",
+        Args["kind", Literal["mcp", "skill", "tool"]]["name", str],
+        _opt_agent("cmd.bind.arg_agent"),
+        _flag_global("cmd.bind.arg_global"),
+        help_text=t("cmd.bind.remove"),
+    ),
+    help_text=t("cmd.bind.help"),
 )
 
 SKILL_SUB = Subcommand(
@@ -144,14 +204,23 @@ SKILL_SUB = Subcommand(
     Subcommand(
         "enable",
         Args["name", str],
+        _opt_agent("cmd.skill.arg_agent"),
         _flag_global("cmd.skill.arg_global"),
         help_text=t("cmd.skill.enable"),
     ),
     Subcommand(
         "disable",
         Args["name", str],
+        _opt_agent("cmd.skill.arg_agent"),
         _flag_global("cmd.skill.arg_global"),
         help_text=t("cmd.skill.disable"),
+    ),
+    Subcommand(
+        "perm",
+        Args["name", str]["node", str],
+        _opt_agent("cmd.skill.arg_agent"),
+        _flag_global("cmd.skill.arg_global"),
+        help_text=t("cmd.skill.perm"),
     ),
     Subcommand("reload", help_text=t("cmd.skill.reload")),
     help_text=t("cmd.skill.help"),
@@ -169,6 +238,8 @@ agent_alc = Alconna(
     Subcommand("status", help_text=t("cmd.status.help")),
     SESSION_SUB,
     MODEL_SUB,
+    ROUTE_SUB,
+    BIND_SUB,
     *HITL_SUBS,
     MCP_SUB,
     TOOL_SUB,

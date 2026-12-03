@@ -6,6 +6,7 @@ from .hitl import (
     approval_service,
     bind_resumable,
 )
+from .hooks import CompletionCallback, CompletionHookRegistry, completion_hooks, on_completed
 from .media import extract_artifacts, prepare_input, split_utf8_chunks
 from .renderer import (
     PlainChunkRenderer,
@@ -16,18 +17,7 @@ from .renderer import (
     register_renderer,
     renderer_registry,
 )
-from .runner import (
-    CompletionCallback,
-    CompletionHookRegistry,
-    approve,
-    completion_hooks,
-    on_completed,
-    reject,
-    reply,
-    resume_approval,
-    run,
-    stream,
-)
+from .runner import approve, reject, reply, resume_approval, run, stream
 
 __all__ = [
     "ApprovalService",

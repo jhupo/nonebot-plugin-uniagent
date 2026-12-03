@@ -8,7 +8,7 @@ from agents.stream_events import StreamEvent
 
 TOutput = TypeVar("TOutput")
 
-TurnStatus = Literal["completed", "approval_required", "guardrail_blocked", "busy"]
+TurnStatus = Literal["completed", "approval_required", "guardrail_blocked", "busy", "merged"]
 
 
 @dataclass

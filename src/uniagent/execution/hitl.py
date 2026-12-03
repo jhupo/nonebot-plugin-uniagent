@@ -19,6 +19,7 @@ from ..exceptions import (
     ResumableAgentMissingError,
 )
 from ..models import ApprovalRecord, utcnow
+from ..runtime import agent_router
 from ..types import ApprovalSummary
 
 OutputFormatter = Callable[[Any], Any]
@@ -74,6 +75,10 @@ class ApprovalService:
             target, fmt = self._resumable_bindings[resumable_key]
             agent = target() if callable(target) else target
             return agent, fmt
+        if resumable_key.startswith("mounted:"):
+            resolved = agent_router.resolve_resumable(resumable_key)
+            if resolved is not None:
+                return resolved, None
         raise ResumableAgentMissingError(approval_id, resumable_key or "<unbound>")
 
     async def create_approvals(

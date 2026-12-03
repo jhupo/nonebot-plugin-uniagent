@@ -3,7 +3,7 @@
     "plugin": {
       "name": "UniAgent",
       "description": "基于 OpenAI Agents SDK 的全功能 NoneBot2 智能体运行时插件。",
-      "usage": "/agent status|session|model|clear|approve|reject|pending|mcp|tool|skill|sandbox"
+      "usage": "/agent status|session|model|route|bind|clear|approve|reject|pending|mcp|tool|skill|sandbox"
     },
     "cmd": {
       "agent": {
@@ -58,19 +58,40 @@
         "arg_command": "本地可执行命令（stdio 必填，仅 SUPERUSER）"
       },
       "tool": {
-        "help": "动态管理智能体工具的启停与审批策略",
-        "list": "查看当前会话的工具启用与审批状态",
+        "help": "动态管理智能体工具的启停、角色权限与审批策略",
+        "list": "查看当前会话的工具启用、权限与审批状态",
         "enable": "启用指定工具（默认当前会话）",
         "disable": "禁用指定工具（默认当前会话）",
         "approval": "设置工具动态审批策略（on|off|default）",
+        "perm": "为工具绑定或清除 uniperm 权限节点（按角色可见）",
+        "arg_global": "应用到全局而非仅当前会话"
+      },
+      "route": {
+        "help": "管理已挂载的业务插件智能体与群直连路由",
+        "list": "列出已挂载业务智能体、权限节点及当前群固定状态",
+        "pin": "将当前会话固定直连到指定业务智能体",
+        "unpin": "取消固定直连，恢复自动意图分诊路由",
+        "enable": "启用指定业务智能体（默认当前会话）",
+        "disable": "禁用指定业务智能体（默认当前会话）",
+        "arg_global": "应用到全局而非仅当前会话"
+      },
+      "bind": {
+        "help": "将 MCP 服务、技能或工具池工具定向挂载给指定智能体或沙箱智能体",
+        "list": "列出当前会话生效的资源挂载记录",
+        "add": "挂载 MCP / 技能 / 工具到指定智能体",
+        "remove": "解除指定智能体的资源挂载",
+        "arg_agent": "目标智能体 key，或 '*' 表示全部智能体（默认 '*'）",
+        "arg_perm": "可选 uniperm 权限节点（按群/角色/个人控制可见性）",
         "arg_global": "应用到全局而非仅当前会话"
       },
       "skill": {
-        "help": "管理从磁盘目录扫描的 SKILL.md 技能",
-        "list": "列出已发现的技能及启用状态",
-        "enable": "启用指定技能（默认当前会话）",
-        "disable": "禁用指定技能（默认当前会话）",
+        "help": "管理从磁盘扫描的 SKILL.md 技能（原生渐进式按需加载）",
+        "list": "列出已发现的技能及生效状态",
+        "enable": "为指定或全部智能体启用技能",
+        "disable": "为指定或全部智能体禁用技能",
+        "perm": "为技能绑定或清除 uniperm 权限节点",
         "reload": "从磁盘热重扫技能目录",
+        "arg_agent": "目标智能体 key，或 '*' 表示全部智能体（默认 '*'）",
         "arg_global": "应用到全局而非仅当前会话"
       },
       "sandbox": {
@@ -118,12 +139,26 @@
       "mcp_reloaded": "已重载 MCP 服务器（在线 {active}/{total}）。",
       "tool_empty": "暂无已发现或已配置策略的工具。",
       "tool_header": "工具策略列表（作用域 `{scope}`，共 {count} 个）：",
-      "tool_item": "- {name} | 启用={enabled} | 审批={approval}",
-      "tool_updated": "已更新作用域 `{scope}` 下工具 `{name}`（启用={enabled}，审批={approval}）。",
+      "tool_item": "- {name} | 启用={enabled} | 审批={approval} | 权限={perm}",
+      "tool_updated": "已更新作用域 `{scope}` 下工具 `{name}`（启用={enabled}，审批={approval}，权限={perm}）。",
+      "route_empty": "尚未挂载任何业务插件智能体。",
+      "route_header": "已挂载业务智能体（作用域 `{scope}`，固定={pin}，共 {count} 个）：",
+      "route_item": "- {agent_key} [{mode}] | 启用={enabled} | 权限={perm} | {desc}",
+      "route_pinned": "已将会话 `{session_key}` 固定直连到业务智能体 `{agent_key}`。",
+      "route_unpinned": "已取消会话 `{session_key}` 的固定直连，恢复自动分诊路由。",
+      "route_not_pinned": "会话 `{session_key}` 当前未固定直连任何智能体。",
+      "route_not_found": "未找到已挂载的业务智能体 `{agent_key}`。",
+      "route_updated": "已更新作用域 `{scope}` 下业务智能体 `{agent_key}`（启用={enabled}）。",
+      "bind_empty": "作用域 `{scope}` 下暂无资源挂载记录。",
+      "bind_header": "资源挂载列表（作用域 `{scope}`，共 {count} 条）：",
+      "bind_item": "- [{kind}] {name} -> agent={target} | 启用={enabled} | 权限={perm}",
+      "bind_added": "已将 {kind} `{name}` 挂载到智能体 `{target}`（作用域 `{scope}`，权限={perm}）。",
+      "bind_removed": "已解除智能体 `{target}` 的 {kind} `{name}` 挂载（作用域 `{scope}`）。",
+      "bind_not_found": "未找到作用域 `{scope}` 下智能体 `{target}` 的 {kind} `{name}` 挂载。",
       "skill_empty": "配置的技能目录下未发现任何 SKILL.md。",
       "skill_header": "技能列表（作用域 `{scope}`，共 {count} 个）：",
-      "skill_item": "- {name} | 启用={enabled} | {desc}",
-      "skill_updated": "已更新作用域 `{scope}` 下技能 `{name}`（启用={enabled}）。",
+      "skill_item": "- {name} | 启用={enabled} | 权限={perm} | {desc}",
+      "skill_updated": "已更新智能体 `{target}` 在作用域 `{scope}` 下的技能 `{name}`（启用={enabled}，权限={perm}）。",
       "skill_reloaded": "已从磁盘热重载 {count} 个技能。",
       "sandbox_empty": "当前没有持久化沙箱状态。",
       "sandbox_header": "持久化沙箱列表（共 {count} 条）：",

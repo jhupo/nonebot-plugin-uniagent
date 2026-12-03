@@ -1,6 +1,4 @@
 from copy import copy
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from agents import AgentBase, FunctionTool
@@ -8,51 +6,30 @@ from nonebot_plugin_orm import get_session
 from sqlalchemy import delete, select
 
 from ..config import Config, plugin_config
-from ..models import ModelOverrideRecord, SkillPolicyRecord, ToolPolicyRecord, utcnow
+from ..context import TurnContext, check_turn_perm
+from ..models import ModelOverrideRecord, ToolPolicyRecord, utcnow
 
 GLOBAL_SCOPE = "global"
 
 
-@dataclass(frozen=True)
-class SkillSpec:
-    """Discovered SKILL.md metadata and instructions body."""
-
-    name: str
-    description: str
-    path: Path
-    body: str
-
-
-def _parse_skill_md(path: Path) -> SkillSpec:
-    text = path.read_text(encoding="utf-8")
-    name = path.parent.name
-    desc = ""
-    body = text
-    if text.startswith("---"):
-        parts = text.split("---", 2)
-        if len(parts) == 3:
-            front, body = parts[1], parts[2].strip()
-            for raw_line in front.splitlines():
-                line = raw_line.strip()
-                if ":" not in line or line.startswith("#"):
-                    continue
-                k, _, v = line.partition(":")
-                val = v.strip().strip('"').strip("'")
-                if k.strip() == "name" and val:
-                    name = val
-                elif k.strip() == "description" and val:
-                    desc = val
-    return SkillSpec(name=name, description=desc, path=path, body=body)
+async def load_scoped_rows(model_cls: Any, session_key: str) -> list[Any]:
+    """Load ORM policy rows matching GLOBAL_SCOPE or `session_key`."""
+    async with get_session() as sess:
+        return list(
+            (
+                await sess.scalars(
+                    select(model_cls).where(model_cls.scope_key.in_([GLOBAL_SCOPE, session_key]))
+                )
+            ).all()
+        )
 
 
 class PolicyManager:
-    """Runtime overlay for tool enablement/approval and SKILL.md discovery/enablement."""
+    """Runtime overlay for tool enablement/approval/perm_node and model overrides."""
 
     def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
         self._observed_tools: set[str] = set()
-        self._skills: dict[str, SkillSpec] = {}
-        self._skills_loaded = False
 
     # Tools
     def observe_agent_tools(self, agent: AgentBase[Any]) -> None:
@@ -69,9 +46,12 @@ class PolicyManager:
         enabled: bool | None = None,
         require_approval: bool | None = None,
         reset_approval: bool = False,
-    ) -> tuple[bool, bool | None]:
+        perm_node: str | None = None,
+        reset_perm: bool = False,
+    ) -> tuple[bool, bool | None, str | None]:
         clean = tool_name.strip()
         self._observed_tools.add(clean)
+        clean_perm = perm_node.strip() if perm_node else None
         async with get_session() as sess:
             row = await sess.scalar(
                 select(ToolPolicyRecord).where(
@@ -85,6 +65,7 @@ class PolicyManager:
                     tool_name=clean,
                     enabled=True if enabled is None else enabled,
                     require_approval=None if reset_approval else require_approval,
+                    perm_node=None if reset_perm else clean_perm,
                     updated_at=utcnow(),
                 )
                 sess.add(row)
@@ -95,49 +76,49 @@ class PolicyManager:
                     row.require_approval = None
                 elif require_approval is not None:
                     row.require_approval = require_approval
+                if reset_perm:
+                    row.perm_node = None
+                elif clean_perm is not None:
+                    row.perm_node = clean_perm
                 row.updated_at = utcnow()
-            result = (row.enabled, row.require_approval)
+            result = (row.enabled, row.require_approval, row.perm_node)
             await sess.commit()
         return result
 
     async def _effective_tool_policies(
         self, session_key: str
-    ) -> dict[str, tuple[bool, bool | None]]:
-        async with get_session() as sess:
-            rows = list(
-                (
-                    await sess.scalars(
-                        select(ToolPolicyRecord).where(
-                            ToolPolicyRecord.scope_key.in_([GLOBAL_SCOPE, session_key])
-                        )
-                    )
-                ).all()
-            )
-        merged: dict[str, tuple[bool, bool | None]] = {}
+    ) -> dict[str, tuple[bool, bool | None, str | None]]:
+        rows = await load_scoped_rows(ToolPolicyRecord, session_key)
+        merged: dict[str, tuple[bool, bool | None, str | None]] = {}
         for row in rows:
             if row.scope_key == GLOBAL_SCOPE:
-                merged[row.tool_name] = (row.enabled, row.require_approval)
+                merged[row.tool_name] = (row.enabled, row.require_approval, row.perm_node)
         for row in rows:
             if row.scope_key == session_key:
-                prev_en, prev_ap = merged.get(row.tool_name, (True, None))
+                _prev_en, prev_ap, prev_perm = merged.get(row.tool_name, (True, None, None))
                 merged[row.tool_name] = (
                     row.enabled,
                     row.require_approval if row.require_approval is not None else prev_ap,
+                    row.perm_node if row.perm_node is not None else prev_perm,
                 )
         return merged
 
-    async def list_tool_statuses(self, session_key: str) -> list[tuple[str, bool, str]]:
+    async def list_tool_statuses(self, session_key: str) -> list[tuple[str, bool, str, str]]:
         policies = await self._effective_tool_policies(session_key)
         all_names = sorted(self._observed_tools | set(policies.keys()))
-        rows: list[tuple[str, bool, str]] = []
+        rows: list[tuple[str, bool, str, str]] = []
         for name in all_names:
-            enabled, req_ap = policies.get(name, (True, None))
+            enabled, req_ap, perm_node = policies.get(name, (True, None, None))
             ap_label = "default" if req_ap is None else ("on" if req_ap else "off")
-            rows.append((name, enabled, ap_label))
+            rows.append((name, enabled, ap_label, perm_node or "-"))
         return rows
 
-    async def apply_tool_policies(self, tools: list[Any], session_key: str) -> list[Any]:
-        policies = await self._effective_tool_policies(session_key)
+    async def apply_tool_policies(
+        self,
+        tools: list[Any],
+        context: TurnContext,
+    ) -> list[Any]:
+        policies = await self._effective_tool_policies(context.session_key)
         if not policies:
             return tools
         filtered: list[Any] = []
@@ -146,8 +127,10 @@ class PolicyManager:
             if not isinstance(name, str) or name not in policies:
                 filtered.append(tool)
                 continue
-            enabled, req_ap = policies[name]
+            enabled, req_ap, perm_node = policies[name]
             if not enabled:
+                continue
+            if perm_node and not await check_turn_perm(context, perm_node):
                 continue
             if req_ap is not None and isinstance(tool, FunctionTool):
                 cloned = copy(tool)
@@ -156,87 +139,6 @@ class PolicyManager:
             else:
                 filtered.append(tool)
         return filtered
-
-    # Skills
-    def reload_skills(self) -> int:
-        found: dict[str, SkillSpec] = {}
-        for raw_dir in self._cfg.uniagent_skills_dirs:
-            root = Path(raw_dir)
-            if not root.is_dir():
-                continue
-            for md in sorted(root.rglob("SKILL.md")):
-                spec = _parse_skill_md(md)
-                found[spec.name] = spec
-        self._skills = found
-        self._skills_loaded = True
-        return len(found)
-
-    def _ensure_skills(self) -> None:
-        if not self._skills_loaded:
-            self.reload_skills()
-
-    async def set_skill_enabled(self, scope_key: str, skill_name: str, enabled: bool) -> None:
-        clean = skill_name.strip()
-        async with get_session() as sess:
-            row = await sess.scalar(
-                select(SkillPolicyRecord).where(
-                    SkillPolicyRecord.scope_key == scope_key,
-                    SkillPolicyRecord.skill_name == clean,
-                )
-            )
-            if row is None:
-                sess.add(
-                    SkillPolicyRecord(
-                        scope_key=scope_key,
-                        skill_name=clean,
-                        enabled=enabled,
-                        updated_at=utcnow(),
-                    )
-                )
-            else:
-                row.enabled = enabled
-                row.updated_at = utcnow()
-            await sess.commit()
-
-    async def _effective_skill_flags(self, session_key: str) -> dict[str, bool]:
-        async with get_session() as sess:
-            rows = list(
-                (
-                    await sess.scalars(
-                        select(SkillPolicyRecord).where(
-                            SkillPolicyRecord.scope_key.in_([GLOBAL_SCOPE, session_key])
-                        )
-                    )
-                ).all()
-            )
-        flags: dict[str, bool] = {}
-        for row in rows:
-            if row.scope_key == GLOBAL_SCOPE:
-                flags[row.skill_name] = row.enabled
-        for row in rows:
-            if row.scope_key == session_key:
-                flags[row.skill_name] = row.enabled
-        return flags
-
-    async def list_skill_statuses(self, session_key: str) -> list[tuple[str, bool, str]]:
-        self._ensure_skills()
-        flags = await self._effective_skill_flags(session_key)
-        all_names = sorted(set(self._skills.keys()) | set(flags.keys()))
-        return [
-            (
-                name,
-                flags.get(name, True),
-                self._skills[name].description if name in self._skills else "(not on disk)",
-            )
-            for name in all_names
-        ]
-
-    async def active_skills(self, session_key: str) -> list[SkillSpec]:
-        self._ensure_skills()
-        if not self._skills:
-            return []
-        flags = await self._effective_skill_flags(session_key)
-        return [spec for name, spec in self._skills.items() if flags.get(name, True)]
 
     # Model overrides
     async def set_model_override(self, scope_key: str, model_name: str) -> str:
@@ -269,16 +171,7 @@ class PolicyManager:
 
     async def resolve_model(self, session_key: str) -> tuple[str | None, str]:
         """Resolve effective model name and source ('session'|'global'|'config'|'default')."""
-        async with get_session() as sess:
-            rows = list(
-                (
-                    await sess.scalars(
-                        select(ModelOverrideRecord).where(
-                            ModelOverrideRecord.scope_key.in_([GLOBAL_SCOPE, session_key])
-                        )
-                    )
-                ).all()
-            )
+        rows = await load_scoped_rows(ModelOverrideRecord, session_key)
         by_scope = {row.scope_key: row.model_name for row in rows}
         if session_key in by_scope:
             return by_scope[session_key], "session"

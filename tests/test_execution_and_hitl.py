@@ -573,16 +573,20 @@ async def test_dynamic_mcp_tool_and_skill_management(tmp_path: Any) -> None:
             model=model_skill,
         )
         await uniagent.run(skill_agent, "help", context=ctx, use_session=False)
-        assert "Always check logs first." in model_skill.last_instructions
+        # Progressive disclosure: only index is injected (never full body), plus read_skill tool!
+        assert "incident-triage" in model_skill.last_instructions
+        assert "Always check logs first." not in model_skill.last_instructions
+        assert "read_skill" in model_skill.last_tool_names
 
         await uniagent.dispatch_agent(
             uniagent.agent_alc.parse("/agent skill disable incident-triage"), bot, ev_normal
         )
         await uniagent.run(skill_agent, "help again", context=ctx, use_session=False)
-        assert "Always check logs first." not in model_skill.last_instructions
+        assert "incident-triage" not in model_skill.last_instructions
+        assert "read_skill" not in model_skill.last_tool_names
     finally:
         uniagent.plugin_config.uniagent_skills_dirs = []
-        uniagent.policy_manager.reload_skills()
+        uniagent.skill_catalog.reload()
 
     # 4. Bare /agent & parent subcommands return compact tiered help; Literal rejects invalid args.
     assert uniagent.agent_cmd.handlers[-1].call.__name__ == "_on_agent_help"
