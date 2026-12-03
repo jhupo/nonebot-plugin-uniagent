@@ -80,6 +80,9 @@ class ProviderRegistry:
         self._custom[clean] = provider
         self._cached = None
 
+    def list_provider_prefixes(self) -> list[str]:
+        return sorted(set(self._cfg.uniagent_providers.keys()) | set(self._custom.keys()))
+
     def get_multi_provider(self) -> MultiProvider:
         if self._cached is not None:
             return self._cached

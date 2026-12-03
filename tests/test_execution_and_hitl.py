@@ -37,6 +37,7 @@ from uniagent import (
     ApprovalAlreadyResolvedError,
     ApprovalScopeDeniedError,
     FileTooLargeError,
+    InvalidCommandArgError,
     PlainChunkRenderer,
     StdioMCPForbiddenError,
     TurnContext,
@@ -583,7 +584,16 @@ async def test_dynamic_mcp_tool_and_skill_management(tmp_path: Any) -> None:
         uniagent.plugin_config.uniagent_skills_dirs = []
         uniagent.policy_manager.reload_skills()
 
-    # 4. Alconna Literal constraint rejects invalid transport/mode at parse time.
+    # 4. Bare /agent & parent subcommands have fallback help handler; Literal rejects invalid args.
+    assert uniagent.agent_cmd.handlers[-1].call.__name__ == "_on_agent_help"
+    help_root = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent"), bot, ev_normal
+    )
+    help_mcp = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent mcp"), bot, ev_normal
+    )
+    assert "/agent" in help_root and "/agent" in help_mcp
+
     bad_parse = uniagent.agent_alc.parse("/agent tool approval safe_ping invalid_mode")
     assert bad_parse.matched is False
 
@@ -633,3 +643,127 @@ async def test_dynamic_mcp_tool_and_skill_management(tmp_path: Any) -> None:
     )
     assert resumed_multi.completed is True
     assert resumed_multi.output == "both done"
+
+
+async def test_session_model_status_and_pending_all() -> None:
+    import asyncio
+
+    await init_orm()
+    bot = _DingBot()
+    ev_user = _DingEvent(
+        sender=_FakeSender(id="bob", staff_id="bob", display_name="Bob"),
+        conversation=_FakeConversation(id="cid_sess_1", kind="group", name="SessRoom"),
+    )
+    ev_super = _DingEvent(
+        sender=_FakeSender(id="super1", staff_id="super1", display_name="Super"),
+        conversation=_FakeConversation(id="cid_sess_2", kind="group", name="AdminRoom"),
+    )
+    ctx_user = await uniagent.resolve_turn_context(bot, ev_user)
+
+    # 1. Run a turn with session persistence, inspect /agent session info, list, pop, clear.
+    agent = Agent[TurnContext](
+        name="sess_agent",
+        instructions="Echo.",
+        model=_ScriptedModel([_text_resp("turn-1"), _text_resp("turn-2")]),
+    )
+    r1 = await uniagent.run(agent, "hello 1", context=ctx_user)
+    assert r1.completed is True
+
+    info_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent session info"), bot, ev_user
+    )
+    assert ctx_user.session_key in info_out and "Messages: 2" in info_out
+
+    list_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent session list"), bot, ev_super
+    )
+    assert ctx_user.session_key in list_out
+
+    pop_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent session pop 1"), bot, ev_user
+    )
+    assert "1" in pop_out
+
+    clear_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse(f"/agent session clear {ctx_user.session_key}"), bot, ev_super
+    )
+    assert ctx_user.session_key in clear_out
+
+    # Non-admin cannot clear another session.
+    with pytest.raises(InvalidCommandArgError):
+        await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent session clear scene:other:999"), bot, ev_user
+        )
+
+    # 2. Session cancel terminates an in-flight turn cleanly.
+    started = asyncio.Event()
+
+    async def _slow_turn() -> None:
+        async with concurrency_controller.acquire(ctx_user.session_key, mode="queue"):
+            started.set()
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(_slow_turn())
+    await started.wait()
+    cancel_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent session cancel"), bot, ev_user
+    )
+    assert "Cancelled" in cancel_out
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    # 3. Runtime model override (global & session precedence) + reset.
+    await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent model set openai/gpt-global --global"), bot, ev_super
+    )
+    await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent model set deepseek/deepseek-chat"), bot, ev_user
+    )
+    model_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent model list"), bot, ev_user
+    )
+    assert "deepseek/deepseek-chat" in model_out and "(session)" in model_out
+
+    # Reset session override -> falls back to global override.
+    await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent model reset"), bot, ev_user
+    )
+    model_out2 = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent model list"), bot, ev_user
+    )
+    assert "openai/gpt-global" in model_out2 and "(global)" in model_out2
+    await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent model reset --global"), bot, ev_super
+    )
+
+    # 4. /agent status & /agent pending --all.
+    @function_tool(needs_approval=True)
+    async def guarded_op(tag: str) -> str:
+        return tag
+
+    ap_agent = Agent[TurnContext](
+        name="ap_all_agent",
+        instructions="Call tool.",
+        model=_ScriptedModel([_tool_call_resp("guarded_op", '{"tag": "x"}', call_id="c_all")]),
+        tools=[guarded_op],
+    )
+    ap_res = await uniagent.run(ap_agent, "run", context=ctx_user, use_session=False)
+    assert ap_res.status == "approval_required"
+    ap_id = ap_res.approval_ids[0]
+
+    # Non-admin denied --all.
+    with pytest.raises(InvalidCommandArgError):
+        await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent pending --all"), bot, ev_user
+        )
+
+    # Admin in another room sees cross-session pending ticket via --all.
+    all_pending = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent pending --all"), bot, ev_super
+    )
+    assert ap_id in all_pending and ctx_user.session_key in all_pending
+
+    status_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent status"), bot, ev_super
+    )
+    assert "UniAgent Runtime Status" in status_out and "Pending approvals:" in status_out

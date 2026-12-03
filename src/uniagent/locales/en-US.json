@@ -3,15 +3,33 @@
     "plugin": {
       "name": "UniAgent",
       "description": "Full-featured OpenAI Agents SDK runtime for NoneBot2.",
-      "usage": "/agent clear|approve|reject|pending|mcp|tool|skill|sandbox"
+      "usage": "/agent status|session|model|clear|approve|reject|pending|mcp|tool|skill|sandbox"
     },
     "cmd": {
       "agent": {
-        "desc": "Manage agent sessions, HITL approvals, MCP servers, tools, skills, and sandboxes",
-        "example": "/agent pending\n/agent tool disable restart_node\n/agent skill list\n/agent mcp list"
+        "desc": "Manage agent status, sessions, models, HITL approvals, MCP, tools, skills, and sandboxes",
+        "example": "/agent status\n/agent session info\n/agent model set openai/gpt-5\n/agent pending --all"
+      },
+      "status": {
+        "help": "Show overall agent runtime status and active counts"
+      },
+      "session": {
+        "help": "Inspect, rollback, cancel, or clear conversation sessions",
+        "info": "Show current session details and message count",
+        "list": "List stored sessions and message counts",
+        "clear": "Clear conversation history for current or specified session",
+        "pop": "Rollback the most recent N history items (default 1)",
+        "cancel": "Cancel the currently running turn for a session"
+      },
+      "model": {
+        "help": "Inspect or override runtime models and registered providers",
+        "list": "Show active model resolution, overrides, and provider prefixes",
+        "set": "Override model for this session or globally",
+        "reset": "Clear runtime model override for this session or globally",
+        "arg_global": "Apply model override globally instead of current session"
       },
       "clear": {
-        "help": "Clear conversation history for the current session",
+        "help": "Clear conversation history for the current session (shortcut for session clear)",
         "arg_sandbox": "Also release persistent sandbox state"
       },
       "approve": {
@@ -24,7 +42,8 @@
         "arg_reason": "Optional rejection reason"
       },
       "pending": {
-        "help": "List pending approval requests for the current session"
+        "help": "List pending approval requests for this session (or all with --all)",
+        "arg_all": "List pending approvals across all sessions (requires uniagent.admin)"
       },
       "mcp": {
         "help": "Manage configured and dynamic MCP servers",
@@ -72,8 +91,23 @@
       "pending_empty": "No pending approvals for this session.",
       "pending_header": "Pending approvals ({count}):",
       "pending_item": "- {id} | {kind}:{tool} | by={requester}",
+      "pending_item_all": "- {id} | {session_key} | {kind}:{tool} | by={requester}",
+      "status_summary": "UniAgent Runtime Status:\n- Model: {model} ({model_source})\n- Session: backend={backend}, isolation={isolation}, concurrency={concurrency}\n- Active turns: {active_turns}\n- MCP servers: {mcp_active}/{mcp_total} active\n- Skills loaded: {skills_count}\n- Pending approvals: {pending_count}\n- Persistent sandboxes: {sandbox_count}",
+      "session_info": "Session '{session_key}':\n- Isolation: {isolation} | Backend: {backend}\n- Messages: {messages} | Busy: {busy}\n- Model: {model} ({model_source})\n- Active skills: {skills_count}",
+      "session_empty": "No stored sessions found for backend '{backend}'.",
+      "session_header": "Stored sessions ({count}):",
+      "session_item": "- {session_key} ({messages} items)",
       "session_cleared": "Cleared conversation history for '{session_key}'.",
       "session_cleared_sandbox": "Cleared conversation history and sandbox state for '{session_key}'.",
+      "session_popped": "Rolled back {removed} item(s) from '{session_key}'.",
+      "session_cancelled": "Cancelled active turn for '{session_key}'.",
+      "session_not_running": "No active turn is running for '{session_key}'.",
+      "model_summary": "Model configuration:\n- Active ({scope}): {model} ({source})\n- Providers: {providers}\n- Overrides:\n{overrides}",
+      "model_override_item": "  - {scope}: {model}",
+      "model_overrides_none": "  (none)",
+      "model_updated": "Model override for '{scope}' set to '{model}'.",
+      "model_reset": "Cleared model override for '{scope}'.",
+      "model_reset_none": "No model override was set for '{scope}'.",
       "mcp_empty": "No MCP servers configured.",
       "mcp_header": "MCP servers ({active}/{total} active):",
       "mcp_item": "- {name} [{transport}, {source}] => {status}",

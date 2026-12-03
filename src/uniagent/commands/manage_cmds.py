@@ -18,7 +18,7 @@ _VALID_TRANSPORTS = ("streamable_http", "sse", "stdio")
 
 
 async def _resolve_scope(arp: Arparma, path: str, bot: Bot, event: Event) -> str:
-    if arp.find(f"{path}.is_global"):
+    if bool(arp.query(f"{path}.is_global.value", False)):
         return GLOBAL_SCOPE
     ctx = await resolve_turn_context(
         bot, event, isolation=plugin_config.uniagent_session_isolation

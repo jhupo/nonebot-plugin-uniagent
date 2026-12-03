@@ -152,21 +152,14 @@ class ApprovalService:
         )
         return summaries
 
-    async def list_pending(self, session_key: str) -> list[ApprovalSummary]:
+    async def list_pending(self, session_key: str | None = None) -> list[ApprovalSummary]:
         now = utcnow()
+        stmt = select(ApprovalRecord).where(ApprovalRecord.status == "pending")
+        if session_key is not None:
+            stmt = stmt.where(ApprovalRecord.session_key == session_key)
+        stmt = stmt.order_by(ApprovalRecord.created_at.asc())
         async with get_session() as sess:
-            rows = list(
-                (
-                    await sess.scalars(
-                        select(ApprovalRecord)
-                        .where(
-                            ApprovalRecord.session_key == session_key,
-                            ApprovalRecord.status == "pending",
-                        )
-                        .order_by(ApprovalRecord.created_at.asc())
-                    )
-                ).all()
-            )
+            rows = list((await sess.scalars(stmt)).all())
 
         out: list[ApprovalSummary] = []
         for row in rows:

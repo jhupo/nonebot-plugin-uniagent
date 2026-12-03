@@ -123,5 +123,47 @@ class SessionManager:
         sess = await self.get_session(session_key)
         await sess.clear_session()
 
+    async def count_items(self, session_key: str) -> int:
+        sess = await self.get_session(session_key)
+        return len(await sess.get_items())
+
+    async def pop_items(self, session_key: str, count: int = 1) -> int:
+        """Pop up to `count` recent history items from the session."""
+        sess = await self.get_session(session_key)
+        removed = 0
+        for _ in range(max(0, count)):
+            item = await sess.pop_item()
+            if item is None:
+                break
+            removed += 1
+        return removed
+
+    async def list_sessions(self) -> list[tuple[str, int]]:
+        """List stored sessions and their message counts when supported by the backend."""
+        backend = self._cfg.uniagent_session_backend
+        if backend == "memory":
+            return sorted(
+                (sid, len(sess._items)) for sid, sess in self._memory_sessions.items()
+            )
+        if backend == "sqlalchemy":
+            from sqlalchemy import text
+
+            engine = await self._get_orm_engine()
+            try:
+                async with engine.connect() as conn:
+                    res = await conn.execute(
+                        text(
+                            "SELECT s.session_id, COUNT(m.id) "
+                            "FROM uniagent_sessions s "
+                            "LEFT JOIN uniagent_messages m ON s.session_id = m.session_id "
+                            "GROUP BY s.session_id "
+                            "ORDER BY s.session_id"
+                        )
+                    )
+                    return [(str(row[0]), int(row[1])) for row in res.fetchall()]
+            except Exception:
+                return []
+        return []
+
 
 session_manager = SessionManager(plugin_config)

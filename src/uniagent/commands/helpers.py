@@ -23,3 +23,4 @@ async def run_agent_command(
         await matcher.finish(t(f"error.{exc.code}", **exc.params))
     if output:
         await matcher.finish(output)
+    await matcher.finish()

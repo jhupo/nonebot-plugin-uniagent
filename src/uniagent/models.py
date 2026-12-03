@@ -90,3 +90,13 @@ class SkillPolicyRecord(Model):
     skill_name: Mapped[str] = mapped_column(String(128), index=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ModelOverrideRecord(Model):
+    """Per-session or global runtime model override stored in ORM."""
+
+    __tablename__ = "uniagent_model_override"
+
+    scope_key: Mapped[str] = mapped_column(String(256), primary_key=True)
+    model_name: Mapped[str] = mapped_column(String(256))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

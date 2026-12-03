@@ -12,16 +12,79 @@ PERM_AGENT_APPROVE = "uniagent.approve"
 PERM_AGENT_ADMIN = "uniagent.admin"
 
 register_node(PERM_AGENT_CHAT, description="Run conversations with agents", default="deny")
-register_node(PERM_AGENT_CLEAR, description="Clear session history and sandbox", default="deny")
+register_node(
+    PERM_AGENT_CLEAR,
+    description="Clear, rollback, or cancel own session",
+    default="deny",
+)
 register_node(PERM_AGENT_APPROVE, description="Approve or reject HITL tool calls", default="deny")
 register_node(
     PERM_AGENT_ADMIN,
-    description="Manage MCP servers, tool/skill policies, and sandboxes",
+    description="Manage runtime status, sessions, models, MCP, tools, skills, and sandboxes",
     default="deny",
 )
 
 agent_alc = Alconna(
     "agent",
+    Subcommand(
+        "status",
+        help_text=t("cmd.status.help"),
+    ),
+    Subcommand(
+        "session",
+        Subcommand("info", help_text=t("cmd.session.info")),
+        Subcommand("list", help_text=t("cmd.session.list")),
+        Subcommand(
+            "clear",
+            Args["session_key?", str],
+            Option(
+                "--sandbox",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.clear.arg_sandbox"),
+            ),
+            help_text=t("cmd.session.clear"),
+        ),
+        Subcommand(
+            "pop",
+            Args["count?", int],
+            help_text=t("cmd.session.pop"),
+        ),
+        Subcommand(
+            "cancel",
+            Args["session_key?", str],
+            help_text=t("cmd.session.cancel"),
+        ),
+        help_text=t("cmd.session.help"),
+    ),
+    Subcommand(
+        "model",
+        Subcommand("list", help_text=t("cmd.model.list")),
+        Subcommand(
+            "set",
+            Args["model", str],
+            Option(
+                "--global",
+                dest="is_global",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.model.arg_global"),
+            ),
+            help_text=t("cmd.model.set"),
+        ),
+        Subcommand(
+            "reset",
+            Option(
+                "--global",
+                dest="is_global",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.model.arg_global"),
+            ),
+            help_text=t("cmd.model.reset"),
+        ),
+        help_text=t("cmd.model.help"),
+    ),
     Subcommand(
         "clear",
         Option("--sandbox", action=store_true, default=False, help_text=t("cmd.clear.arg_sandbox")),
@@ -39,6 +102,13 @@ agent_alc = Alconna(
     ),
     Subcommand(
         "pending",
+        Option(
+            "--all",
+            dest="show_all",
+            action=store_true,
+            default=False,
+            help_text=t("cmd.pending.arg_all"),
+        ),
         help_text=t("cmd.pending.help"),
     ),
     Subcommand(

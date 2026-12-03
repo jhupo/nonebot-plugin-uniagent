@@ -213,10 +213,12 @@ async def _assemble_run_kwargs(
         kwargs["max_turns"] = plugin_config.uniagent_max_turns
 
     sandbox_cfg = await sandbox_store.make_run_config(context.session_key)
+    resolved_model, _ = await policy_manager.resolve_model(context.session_key)
     overrides = kwargs.pop("run_config", None)
     kwargs["run_config"] = provider_registry.make_run_config(
         context=context,
         workflow_name=agent.name,
+        model=resolved_model,
         sandbox=sandbox_cfg,
         overrides=overrides,
     )

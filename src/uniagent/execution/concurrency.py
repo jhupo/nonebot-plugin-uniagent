@@ -25,6 +25,17 @@ class SessionConcurrencyController:
         lock = self._locks.get(session_key)
         return lock.locked() if lock is not None else False
 
+    def active_count(self) -> int:
+        return sum(1 for task in self._active_tasks.values() if not task.done())
+
+    def cancel(self, session_key: str) -> bool:
+        """Cancel the currently running task for `session_key`, if any."""
+        task = self._active_tasks.get(session_key)
+        if task is not None and not task.done():
+            task.cancel()
+            return True
+        return False
+
     @asynccontextmanager
     async def acquire(
         self,
