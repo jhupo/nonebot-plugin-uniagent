@@ -38,9 +38,11 @@ from uniagent import (
     ApprovalScopeDeniedError,
     FileTooLargeError,
     PlainChunkRenderer,
+    StdioMCPForbiddenError,
     TurnContext,
     TurnOutcome,
 )
+from uniagent.execution import approval_service, concurrency_controller
 
 
 class _ScriptedModel(Model):
@@ -49,6 +51,8 @@ class _ScriptedModel(Model):
     def __init__(self, responses: list[ModelResponse]) -> None:
         self._responses = list(responses)
         self.calls: int = 0
+        self.last_instructions: str = ""
+        self.last_tool_names: list[str] = []
 
     async def get_response(
         self,
@@ -65,6 +69,8 @@ class _ScriptedModel(Model):
         prompt: Any = None,
     ) -> ModelResponse:
         self.calls += 1
+        self.last_instructions = str(system_instructions or "")
+        self.last_tool_names = [str(getattr(tool, "name", "")) for tool in (tools or ())]
         return self._responses.pop(0)
 
     def stream_response(
@@ -356,7 +362,7 @@ async def test_hitl_approval_resumption_anti_replay_and_guardrail() -> None:
         await uniagent.approve(ap_id, context=ctx_other, allow_cross_session=False, render=False)
 
     # Step 4: Simulate process restart by clearing memory cache -> bind_resumable recovers it!
-    uniagent.approval_service._memory_cache.clear()
+    approval_service._memory_cache.clear()
     resumed = await uniagent.approve(
         ap_id, context=ctx_ops, render=False, use_session=False
     )
@@ -425,8 +431,205 @@ async def test_prepare_input_and_concurrency_reject() -> None:
             max_file_bytes=100,
         )
 
-    # Concurrency reject mode returns False immediately when locked.
-    async with uniagent.concurrency_controller.acquire("s_busy", mode="queue") as ok1:
+    # Concurrency reject mode returns False immediately when locked, and idle locks are evicted.
+    import gc
+
+    async with concurrency_controller.acquire("s_busy", mode="queue") as ok1:
         assert ok1 is True
-        async with uniagent.concurrency_controller.acquire("s_busy", mode="reject") as ok2:
+        async with concurrency_controller.acquire("s_busy", mode="reject") as ok2:
             assert ok2 is False
+    gc.collect()
+    assert "s_busy" not in concurrency_controller._locks
+
+
+async def test_dynamic_mcp_tool_and_skill_management(tmp_path: Any) -> None:
+    await init_orm()
+    bot = _DingBot()
+    ev_normal = _DingEvent(
+        sender=_FakeSender(id="alice", staff_id="alice", display_name="Alice"),
+        conversation=_FakeConversation(id="cid_dyn", kind="group", name="DynOps"),
+    )
+    ev_super = _DingEvent(
+        sender=_FakeSender(id="super1", staff_id="super1", display_name="Super"),
+        conversation=_FakeConversation(id="cid_dyn", kind="group", name="DynOps"),
+    )
+    ctx = await uniagent.resolve_turn_context(bot, ev_normal)
+
+    # 1. Dynamic MCP: remote streamable_http allowed; stdio restricted to SUPERUSER.
+    out_add = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent mcp add docs streamable_http https://mcp.example.com/mcp"),
+        bot,
+        ev_normal,
+    )
+    assert "docs" in out_add
+
+    with pytest.raises(StdioMCPForbiddenError):
+        await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent mcp add localfs stdio echo hello"),
+            bot,
+            ev_normal,
+        )
+
+    out_stdio = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent mcp add localfs stdio echo hello"),
+        bot,
+        ev_super,
+    )
+    assert "localfs" in out_stdio
+
+    out_dis = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent mcp disable localfs"), bot, ev_super
+    )
+    assert "disabled" in out_dis
+
+    out_list = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent mcp list"), bot, ev_super
+    )
+    assert "docs" in out_list and "localfs" in out_list and "disabled" in out_list
+
+    out_rm = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent mcp remove localfs"), bot, ev_super
+    )
+    assert "Removed" in out_rm
+    await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent mcp remove docs"), bot, ev_super
+    )
+
+    # 2. Dynamic Tool disable + dynamic HITL approval override without mutating caller's tool.
+    @function_tool
+    async def safe_ping(host: str) -> str:
+        return f"pong:{host}"
+
+    @function_tool
+    async def danger_drop(table: str) -> str:
+        return f"dropped:{table}"
+
+    model_tools = _ScriptedModel(
+        [
+            _text_resp("only safe_ping visible"),
+            _tool_call_resp("safe_ping", '{"host": "db-1"}', call_id="call_dyn_1"),
+            _text_resp("pinged after approval"),
+        ]
+    )
+    agent = Agent[TurnContext](
+        name="dyn_agent",
+        instructions="Base instructions.",
+        model=model_tools,
+        tools=[safe_ping, danger_drop],
+    )
+
+    await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent tool disable danger_drop"), bot, ev_normal
+    )
+    out1 = await uniagent.run(agent, "hello", context=ctx, use_session=False)
+    assert out1.completed is True
+    assert model_tools.last_tool_names == ["safe_ping"]
+
+    # Turn on dynamic approval for safe_ping (which originally has needs_approval=False).
+    await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent tool approval safe_ping on"), bot, ev_normal
+    )
+    out_ap = await uniagent.run(agent, "ping db-1", context=ctx, use_session=False)
+    assert out_ap.status == "approval_required"
+    assert safe_ping.needs_approval is False  # Original caller tool is never mutated.
+
+    resumed = await uniagent.approve(
+        out_ap.approval_ids[0], context=ctx, render=False, use_session=False
+    )
+    assert resumed.completed is True
+    assert resumed.output == "pinged after approval"
+
+    tool_list_out = await uniagent.dispatch_agent(
+        uniagent.agent_alc.parse("/agent tool list"), bot, ev_normal
+    )
+    assert "safe_ping" in tool_list_out and "approval=on" in tool_list_out
+    assert "danger_drop" in tool_list_out and "enabled=False" in tool_list_out
+
+    # 3. SKILL.md discovery, injection into instructions, and runtime disable.
+    skill_dir = tmp_path / "incident-triage"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: incident-triage\ndescription: Standard triage SOP\n---\n"
+        "Always check logs first.\n",
+        encoding="utf-8",
+    )
+    uniagent.plugin_config.uniagent_skills_dirs = [str(tmp_path)]
+    try:
+        reload_out = await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent skill reload"), bot, ev_normal
+        )
+        assert "1" in reload_out
+
+        skill_list = await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent skill list"), bot, ev_normal
+        )
+        assert "incident-triage" in skill_list and "Standard triage SOP" in skill_list
+
+        model_skill = _ScriptedModel([_text_resp("with skill"), _text_resp("without skill")])
+        skill_agent = Agent[TurnContext](
+            name="skill_agent",
+            instructions="Ops base.",
+            model=model_skill,
+        )
+        await uniagent.run(skill_agent, "help", context=ctx, use_session=False)
+        assert "Always check logs first." in model_skill.last_instructions
+
+        await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent skill disable incident-triage"), bot, ev_normal
+        )
+        await uniagent.run(skill_agent, "help again", context=ctx, use_session=False)
+        assert "Always check logs first." not in model_skill.last_instructions
+    finally:
+        uniagent.plugin_config.uniagent_skills_dirs = []
+        uniagent.policy_manager.reload_skills()
+
+    # 4. Alconna Literal constraint rejects invalid transport/mode at parse time.
+    bad_parse = uniagent.agent_alc.parse("/agent tool approval safe_ping invalid_mode")
+    assert bad_parse.matched is False
+
+    # 5. Multi-tool parallel HITL interruption lists ALL tools so nothing is approved silently.
+    @function_tool(needs_approval=True)
+    async def op_alpha(x: str) -> str:
+        return f"alpha:{x}"
+
+    @function_tool(needs_approval=True)
+    async def op_beta(y: str) -> str:
+        return f"beta:{y}"
+
+    multi_resp = ModelResponse(
+        output=[
+            ResponseFunctionToolCall(
+                id="fc_m1",
+                call_id="call_m1",
+                name="op_alpha",
+                arguments='{"x": "1"}',
+                type="function_call",
+            ),
+            ResponseFunctionToolCall(
+                id="fc_m2",
+                call_id="call_m2",
+                name="op_beta",
+                arguments='{"y": "2"}',
+                type="function_call",
+            ),
+        ],
+        usage=Usage(),
+        response_id="resp_multi",
+    )
+    multi_agent = Agent[TurnContext](
+        name="multi_hitl_agent",
+        instructions="Run both.",
+        model=_ScriptedModel([multi_resp, _text_resp("both done")]),
+        tools=[op_alpha, op_beta],
+    )
+    multi_out = await uniagent.run(multi_agent, "do both", context=ctx, use_session=False)
+    assert multi_out.status == "approval_required"
+    assert len(multi_out.approvals) == 1
+    summary = multi_out.approvals[0]
+    assert "op_alpha" in summary.tool_name and "op_beta" in summary.tool_name
+    assert len(summary.tool_args["calls"]) == 2
+    resumed_multi = await uniagent.approve(
+        summary.approval_id, context=ctx, render=False, use_session=False
+    )
+    assert resumed_multi.completed is True
+    assert resumed_multi.output == "both done"

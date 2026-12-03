@@ -1,10 +1,8 @@
+from typing import Literal
+
 from arclet.alconna import Alconna, Args, CommandMeta, MultiVar, Option, Subcommand, store_true
-from nonebot import require
 from nonebot_plugin_alconna import on_alconna
 from uniperm import register_node
-
-require("nonebot_plugin_alconna")
-require("uniperm")
 
 from ..i18n import t
 
@@ -16,7 +14,11 @@ PERM_AGENT_ADMIN = "uniagent.admin"
 register_node(PERM_AGENT_CHAT, description="Run conversations with agents", default="deny")
 register_node(PERM_AGENT_CLEAR, description="Clear session history and sandbox", default="deny")
 register_node(PERM_AGENT_APPROVE, description="Approve or reject HITL tool calls", default="deny")
-register_node(PERM_AGENT_ADMIN, description="Manage MCP servers and sandboxes", default="deny")
+register_node(
+    PERM_AGENT_ADMIN,
+    description="Manage MCP servers, tool/skill policies, and sandboxes",
+    default="deny",
+)
 
 agent_alc = Alconna(
     "agent",
@@ -43,7 +45,88 @@ agent_alc = Alconna(
         "mcp",
         Subcommand("list", help_text=t("cmd.mcp.list")),
         Subcommand("reload", help_text=t("cmd.mcp.reload")),
+        Subcommand(
+            "add",
+            Args["name", str]["transport", Literal["streamable_http", "sse", "stdio"]][
+                "target", str
+            ]["extra?", MultiVar(str)],
+            help_text=t("cmd.mcp.add"),
+        ),
+        Subcommand("remove", Args["name", str], help_text=t("cmd.mcp.remove")),
+        Subcommand("enable", Args["name", str], help_text=t("cmd.mcp.enable")),
+        Subcommand("disable", Args["name", str], help_text=t("cmd.mcp.disable")),
         help_text=t("cmd.mcp.help"),
+    ),
+    Subcommand(
+        "tool",
+        Subcommand("list", help_text=t("cmd.tool.list")),
+        Subcommand(
+            "enable",
+            Args["name", str],
+            Option(
+                "--global",
+                dest="is_global",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.tool.arg_global"),
+            ),
+            help_text=t("cmd.tool.enable"),
+        ),
+        Subcommand(
+            "disable",
+            Args["name", str],
+            Option(
+                "--global",
+                dest="is_global",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.tool.arg_global"),
+            ),
+            help_text=t("cmd.tool.disable"),
+        ),
+        Subcommand(
+            "approval",
+            Args["name", str]["mode", Literal["on", "off", "default"]],
+            Option(
+                "--global",
+                dest="is_global",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.tool.arg_global"),
+            ),
+            help_text=t("cmd.tool.approval"),
+        ),
+        help_text=t("cmd.tool.help"),
+    ),
+    Subcommand(
+        "skill",
+        Subcommand("list", help_text=t("cmd.skill.list")),
+        Subcommand(
+            "enable",
+            Args["name", str],
+            Option(
+                "--global",
+                dest="is_global",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.skill.arg_global"),
+            ),
+            help_text=t("cmd.skill.enable"),
+        ),
+        Subcommand(
+            "disable",
+            Args["name", str],
+            Option(
+                "--global",
+                dest="is_global",
+                action=store_true,
+                default=False,
+                help_text=t("cmd.skill.arg_global"),
+            ),
+            help_text=t("cmd.skill.disable"),
+        ),
+        Subcommand("reload", help_text=t("cmd.skill.reload")),
+        help_text=t("cmd.skill.help"),
     ),
     Subcommand(
         "sandbox",

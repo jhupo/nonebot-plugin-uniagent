@@ -6,7 +6,7 @@ from typing import Any
 from agents.items import ToolCallOutputItem
 from agents.result import RunResultBase
 
-from ..config import settings
+from ..config import plugin_config
 from ..context import TurnContext
 from ..exceptions import FileTooLargeError
 from ..types import OutputArtifact
@@ -98,7 +98,7 @@ async def prepare_input(
     if isinstance(source, str):
         return source
 
-    limit = settings.max_file_bytes if max_file_bytes is None else max_file_bytes
+    limit = plugin_config.uniagent_max_file_bytes if max_file_bytes is None else max_file_bytes
     text_parts: list[str] = []
     content_items: list[dict[str, Any]] = []
 

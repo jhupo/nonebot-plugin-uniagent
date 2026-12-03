@@ -3,12 +3,12 @@
     "plugin": {
       "name": "UniAgent",
       "description": "基于 OpenAI Agents SDK 的全功能 NoneBot2 智能体运行时插件。",
-      "usage": "/agent clear|approve|reject|pending|mcp|sandbox"
+      "usage": "/agent clear|approve|reject|pending|mcp|tool|skill|sandbox"
     },
     "cmd": {
       "agent": {
-        "desc": "管理智能体会话、人工审批、MCP 服务与沙箱状态",
-        "example": "/agent pending\n/agent approve ap_123456\n/agent clear --sandbox"
+        "desc": "管理智能体会话、人工审批、MCP 服务、工具、技能与沙箱状态",
+        "example": "/agent pending\n/agent tool disable restart_node\n/agent skill list\n/agent mcp list"
       },
       "clear": {
         "help": "清空当前会话的对话历史",
@@ -27,9 +27,32 @@
         "help": "查看当前会话待处理的审批单"
       },
       "mcp": {
-        "help": "查看或重载托管的 MCP 服务器",
-        "list": "列出所有已配置的 MCP 服务器与连接状态",
-        "reload": "重新连接全部 MCP 服务器"
+        "help": "管理静态与动态 MCP 服务器",
+        "list": "列出全部 MCP 服务器与连接状态",
+        "add": "新增或更新动态 MCP 服务器",
+        "remove": "删除动态 MCP 服务器",
+        "enable": "启用动态 MCP 服务器",
+        "disable": "禁用动态 MCP 服务器",
+        "reload": "重载并重新连接全部已启用的 MCP 服务器",
+        "arg_transport": "传输协议：streamable_http | sse | stdio",
+        "arg_url": "远端 MCP 服务地址（sse / streamable_http 必填）",
+        "arg_command": "本地可执行命令（stdio 必填，仅 SUPERUSER）"
+      },
+      "tool": {
+        "help": "动态管理智能体工具的启停与审批策略",
+        "list": "查看当前会话的工具启用与审批状态",
+        "enable": "启用指定工具（默认当前会话）",
+        "disable": "禁用指定工具（默认当前会话）",
+        "approval": "设置工具动态审批策略（on|off|default）",
+        "arg_global": "应用到全局而非仅当前会话"
+      },
+      "skill": {
+        "help": "管理从磁盘目录扫描的 SKILL.md 技能",
+        "list": "列出已发现的技能及启用状态",
+        "enable": "启用指定技能（默认当前会话）",
+        "disable": "禁用指定技能（默认当前会话）",
+        "reload": "从磁盘热重扫技能目录",
+        "arg_global": "应用到全局而非仅当前会话"
       },
       "sandbox": {
         "help": "查看或释放持久化沙箱状态",
@@ -53,8 +76,21 @@
       "session_cleared_sandbox": "已清空会话 `{session_key}` 的对话历史并释放沙箱。",
       "mcp_empty": "尚未配置任何 MCP 服务器。",
       "mcp_header": "MCP 服务器状态（在线 {active}/{total}）：",
-      "mcp_item": "- {name} [{transport}] => {status}",
+      "mcp_item": "- {name} [{transport}, {source}] => {status}",
+      "mcp_added": "已保存动态 MCP 服务器 `{name}`（{transport}），可执行 `/agent mcp reload` 立即生效。",
+      "mcp_removed": "已删除动态 MCP 服务器 `{name}`。",
+      "mcp_not_found": "未找到动态 MCP 服务器 `{name}`。",
+      "mcp_toggled": "动态 MCP 服务器 `{name}` 已切换为：{state}。",
       "mcp_reloaded": "已重载 MCP 服务器（在线 {active}/{total}）。",
+      "tool_empty": "暂无已发现或已配置策略的工具。",
+      "tool_header": "工具策略列表（作用域 `{scope}`，共 {count} 个）：",
+      "tool_item": "- {name} | 启用={enabled} | 审批={approval}",
+      "tool_updated": "已更新作用域 `{scope}` 下工具 `{name}`（启用={enabled}，审批={approval}）。",
+      "skill_empty": "配置的技能目录下未发现任何 SKILL.md。",
+      "skill_header": "技能列表（作用域 `{scope}`，共 {count} 个）：",
+      "skill_item": "- {name} | 启用={enabled} | {desc}",
+      "skill_updated": "已更新作用域 `{scope}` 下技能 `{name}`（启用={enabled}）。",
+      "skill_reloaded": "已从磁盘热重载 {count} 个技能。",
       "sandbox_empty": "当前没有持久化沙箱状态。",
       "sandbox_header": "持久化沙箱列表（共 {count} 条）：",
       "sandbox_item": "- {session_key} (agent={agent})",
@@ -70,7 +106,9 @@
       "approval_expired": "审批单 `{approval_id}` 已过期。",
       "approval_scope_denied": "审批单 `{approval_id}` 属于其他会话，跨会话审批需要 `uniagent.admin` 权限。",
       "resumable_agent_missing": "审批单 `{approval_id}` 对应的智能体 `{key}` 未通过 bind_resumable 绑定，重启后无法恢复。",
-      "file_too_large": "文件大小（{size} 字节）超出允许上限（{limit} 字节）。"
+      "file_too_large": "文件大小（{size} 字节）超出允许上限（{limit} 字节）。",
+      "stdio_mcp_forbidden": "新增 stdio 本地进程 MCP 服务器 `{name}` 需要 SUPERUSER 权限。",
+      "invalid_command_arg": "命令参数无效：{detail}"
     }
   }
 }

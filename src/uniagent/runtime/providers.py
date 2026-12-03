@@ -6,16 +6,33 @@ from agents import (
     MultiProvider,
     OpenAIProvider,
     RunConfig,
+    TracingProcessor,
+    add_trace_processor,
+    set_tracing_disabled,
+    set_tracing_export_api_key,
 )
 from agents.models.multi_provider import MultiProviderMap
 
-from ..config import ProviderProfile, Settings, settings
+from ..config import Config, ProviderProfile, plugin_config
 from ..context import TurnContext
+
+
+def configure_tracing(cfg: Config | None = None) -> None:
+    """Apply positive-boolean tracing config to the OpenAI Agents SDK."""
+    effective = cfg or plugin_config
+    set_tracing_disabled(not effective.uniagent_tracing)
+    if effective.uniagent_tracing_api_key is not None:
+        set_tracing_export_api_key(effective.uniagent_tracing_api_key.get_secret_value())
+
+
+def register_trace_processor(processor: TracingProcessor) -> None:
+    """Attach an external SDK TracingProcessor (e.g., Langfuse, Logfire, OTLP)."""
+    add_trace_processor(processor)
 
 
 def _create_provider(profile: ProviderProfile) -> ModelProvider:
     api_key = profile.api_key.get_secret_value() if profile.api_key else None
-    if profile.kind == "openai":
+    if profile.kind in ("openai", "chat_completions"):
         client = (
             AsyncOpenAI(
                 api_key=api_key,
@@ -29,25 +46,10 @@ def _create_provider(profile: ProviderProfile) -> ModelProvider:
             api_key=None if client else api_key,
             base_url=None if client else profile.base_url,
             openai_client=client,
-            use_responses=True,
-            use_responses_websocket=profile.use_responses_websocket,
-        )
-
-    if profile.kind == "chat_completions":
-        client = (
-            AsyncOpenAI(
-                api_key=api_key,
-                base_url=profile.base_url,
-                default_headers=profile.headers or None,
-            )
-            if profile.headers
-            else None
-        )
-        return OpenAIProvider(
-            api_key=None if client else api_key,
-            base_url=None if client else profile.base_url,
-            openai_client=client,
-            use_responses=False,
+            use_responses=(profile.kind == "openai"),
+            use_responses_websocket=(
+                profile.use_responses_websocket if profile.kind == "openai" else False
+            ),
         )
 
     if profile.kind == "litellm":
@@ -64,9 +66,9 @@ def _create_provider(profile: ProviderProfile) -> ModelProvider:
 
 
 class ProviderRegistry:
-    """Assemble and expose an SDK MultiProvider from Settings and custom registrations."""
+    """Assemble and expose an SDK MultiProvider from Config and custom registrations."""
 
-    def __init__(self, cfg: Settings) -> None:
+    def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
         self._custom: dict[str, ModelProvider] = {}
         self._cached: MultiProvider | None = None
@@ -83,12 +85,11 @@ class ProviderRegistry:
             return self._cached
 
         pmap = MultiProviderMap()
-        default_profile = self._cfg.providers.get("default")
+        default_profile = self._cfg.uniagent_providers.get("default")
 
-        for name, profile in self._cfg.providers.items():
-            if name == "default":
-                continue
-            pmap.add_provider(name, _create_provider(profile))
+        for name, profile in self._cfg.uniagent_providers.items():
+            if name != "default":
+                pmap.add_provider(name, _create_provider(profile))
 
         for prefix, provider in self._custom.items():
             pmap.add_provider(prefix, provider)
@@ -140,12 +141,12 @@ class ProviderRegistry:
             trace_meta.update(extra.pop("trace_metadata"))
 
         return RunConfig(
-            model=extra.pop("model", model or self._cfg.default_model),
+            model=extra.pop("model", model or self._cfg.uniagent_model),
             model_provider=extra.pop("model_provider", self.get_multi_provider()),
-            tracing_disabled=extra.pop("tracing_disabled", not self._cfg.tracing.enabled),
+            tracing_disabled=extra.pop("tracing_disabled", not self._cfg.uniagent_tracing),
             trace_include_sensitive_data=extra.pop(
                 "trace_include_sensitive_data",
-                self._cfg.tracing.include_sensitive_data,
+                self._cfg.uniagent_tracing_sensitive_data,
             ),
             workflow_name=extra.pop("workflow_name", workflow_name),
             group_id=extra.pop("group_id", group_id),
@@ -155,4 +156,9 @@ class ProviderRegistry:
         )
 
 
-provider_registry = ProviderRegistry(settings)
+provider_registry = ProviderRegistry(plugin_config)
+
+
+def register_provider(prefix: str, provider: ModelProvider) -> None:
+    """Register a custom SDK ModelProvider under `prefix` inside MultiProvider."""
+    provider_registry.register(prefix, provider)

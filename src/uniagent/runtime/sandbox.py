@@ -2,28 +2,26 @@ import json
 from datetime import timedelta
 from typing import Any
 
+from agents.result import RunResultBase
 from agents.sandbox import SandboxRunConfig
 from agents.sandbox.session.sandbox_session_state import SandboxSessionState
-from nonebot import logger, require
+from nonebot import logger
+from nonebot_plugin_orm import get_session
 from sqlalchemy import delete, select
 
-require("nonebot_plugin_orm")
-
-from nonebot_plugin_orm import get_session
-
-from ..config import Settings, settings
+from ..config import Config, plugin_config
 from ..models import SandboxState, utcnow
 
 
 class SandboxStateStore:
     """Persist and restore SDK SandboxSessionState records for persistent sandboxes."""
 
-    def __init__(self, cfg: Settings) -> None:
+    def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
         self._live_sessions: dict[str, Any] = {}
 
     async def load_state(self, session_key: str) -> SandboxSessionState | None:
-        if self._cfg.sandbox.mode != "persistent":
+        if self._cfg.uniagent_sandbox_mode != "persistent":
             return None
         async with get_session() as sess:
             row = await sess.scalar(
@@ -31,7 +29,7 @@ class SandboxStateStore:
             )
             if row is None:
                 return None
-            ttl = self._cfg.sandbox.idle_ttl_seconds
+            ttl = self._cfg.uniagent_sandbox_idle_ttl
             if ttl > 0:
                 updated = row.updated_at
                 if updated.tzinfo is None:
@@ -48,7 +46,7 @@ class SandboxStateStore:
         agent_name: str,
         state: SandboxSessionState | dict[str, Any],
     ) -> None:
-        if self._cfg.sandbox.mode != "persistent":
+        if self._cfg.uniagent_sandbox_mode != "persistent":
             return
         payload = (
             state.model_dump_json()
@@ -76,9 +74,32 @@ class SandboxStateStore:
                 row.updated_at = now
             await sess.commit()
 
+    async def capture_result(
+        self,
+        session_key: str,
+        agent_name: str,
+        result: RunResultBase,
+    ) -> None:
+        """Capture live sandbox session or serialized resume state produced by Runner."""
+        if self._cfg.uniagent_sandbox_mode != "persistent":
+            return
+        live = getattr(result, "_sandbox_session", None)
+        if live is not None:
+            self._live_sessions[session_key] = live
+            live_state = getattr(live, "state", None)
+            if live_state is not None:
+                await self.save_state(session_key, agent_name, live_state)
+                return
+        resume_state = getattr(result, "_sandbox_resume_state", None)
+        if isinstance(resume_state, dict) and resume_state:
+            await self.save_state(session_key, agent_name, resume_state)
+
     async def make_run_config(self, session_key: str) -> SandboxRunConfig | None:
-        if self._cfg.sandbox.mode != "persistent":
+        if self._cfg.uniagent_sandbox_mode != "persistent":
             return None
+        live = self._live_sessions.get(session_key)
+        if live is not None:
+            return SandboxRunConfig(session=live)
         state = await self.load_state(session_key)
         if state is None:
             return None
@@ -116,4 +137,4 @@ class SandboxStateStore:
                     logger.warning(f"[uniagent] sandbox shutdown error '{key}': {exc}")
 
 
-sandbox_store = SandboxStateStore(settings)
+sandbox_store = SandboxStateStore(plugin_config)

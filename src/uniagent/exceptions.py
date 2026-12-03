@@ -65,3 +65,21 @@ class FileTooLargeError(AgentPluginError):
             size=size,
             limit=limit,
         )
+
+
+class StdioMCPForbiddenError(AgentPluginError):
+    def __init__(self, name: str) -> None:
+        super().__init__(
+            f"Adding stdio MCP server '{name}' requires SUPERUSER permission",
+            code="stdio_mcp_forbidden",
+            name=name,
+        )
+
+
+class InvalidCommandArgError(AgentPluginError):
+    def __init__(self, detail: str) -> None:
+        super().__init__(
+            detail,
+            code="invalid_command_arg",
+            detail=detail,
+        )

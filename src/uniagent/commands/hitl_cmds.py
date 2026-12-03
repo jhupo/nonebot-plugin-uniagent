@@ -3,7 +3,7 @@ from nonebot.adapters import Bot, Event
 from nonebot.matcher import Matcher
 from uniperm import check_perm, perm_guard
 
-from ..config import settings
+from ..config import plugin_config
 from ..context import resolve_turn_context
 from ..execution import approval_service, resume_approval
 from ..i18n import t
@@ -12,7 +12,7 @@ from .helpers import run_agent_command
 
 
 async def exec_pending(bot: Bot, event: Event) -> str:
-    ctx = await resolve_turn_context(bot, event, isolation=settings.session.isolation)
+    ctx = await resolve_turn_context(bot, event, isolation=plugin_config.uniagent_session_isolation)
     items = await approval_service.list_pending(ctx.session_key)
     if not items:
         return t("reply.pending_empty")
@@ -32,7 +32,7 @@ async def exec_pending(bot: Bot, event: Event) -> str:
 
 async def exec_approve(arp: Arparma, bot: Bot, event: Event, *, render: bool = True) -> str:
     approval_id = str(arp.query("approve.approval_id"))
-    ctx = await resolve_turn_context(bot, event, isolation=settings.session.isolation)
+    ctx = await resolve_turn_context(bot, event, isolation=plugin_config.uniagent_session_isolation)
     is_admin = await check_perm(bot, event, PERM_AGENT_ADMIN)
     await resume_approval(
         approval_id,
@@ -48,7 +48,7 @@ async def exec_reject(arp: Arparma, bot: Bot, event: Event, *, render: bool = Tr
     approval_id = str(arp.query("reject.approval_id"))
     reason_parts = arp.query("reject.reason") or ()
     reason = " ".join(str(p) for p in reason_parts).strip()
-    ctx = await resolve_turn_context(bot, event, isolation=settings.session.isolation)
+    ctx = await resolve_turn_context(bot, event, isolation=plugin_config.uniagent_session_isolation)
     is_admin = await check_perm(bot, event, PERM_AGENT_ADMIN)
     await resume_approval(
         approval_id,

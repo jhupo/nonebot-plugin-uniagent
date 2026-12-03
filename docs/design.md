@@ -10,10 +10,10 @@
 
 - **包名 `uniagent`**：`Uni` 取自 **Unified / Universal**（与 `uninfo`、`uniseg`、`uniperm` 一脉相承），代表跨平台统一接入（钉钉、QQ、TG、飞书、未来 HTTP/Webhook 适配器及后台任务），同时规避与 `openai-agents` 顶层包名 `agents` 的导入冲突。
 - **内部类名去冗余**：既然已经在 `uniagent` 命名空间下，内部类不再重复堆砌 `UniAgent*` 前缀，统一使用简洁领域名：
-  - 配置：`Config(uniagent: Settings)` -> `settings: Settings`（子配置 `SessionSettings`、`TracingSettings`、`ConcurrencySettings`、`ProviderProfile`、`MCPServerProfile`）
-  - 上下文：`TurnContext`（轻量无副作用 DI 别名 `TurnCtx`）
+  - 配置：扁平化 `Config` -> `plugin_config: Config`（适配 NoneBot2 `.env` 直接配置，仅保留 `ProviderProfile`、`MCPServerProfile` 两个结构化子模型）
+  - 上下文：`TurnContext`（轻量无副作用 DI 别名 `TurnCtx`，直接收敛在 `context.py`）
   - 显式执行入口：`uniagent.run(agent, input, *, context=ctx)`（纯拿结果）与 `uniagent.reply(agent, input, *, context=ctx)`（流式渲染回复）
-  - ORM 模型：`ApprovalRecord`、`SandboxState`（仅物理表名保留 `uniagent_` 前缀防止多插件撞表）
+  - ORM 模型：`ApprovalRecord`、`SandboxState`、`MCPServerRecord`、`ToolPolicyRecord`、`SkillPolicyRecord`（仅物理表名保留 `uniagent_` 前缀防止多插件撞表）
 
 ### 1.2 轻量上下文注入 + Handler 内显式调用（零 `register_agent`、零黑盒 `UseAgent`）
 
@@ -49,27 +49,36 @@
 
 ---
 
-## 3. 配置模型设计（单根嵌套、无前缀冗余、正向布尔）
+## 3. 配置模型设计（扁平 `.env` 友好、无深层套娃、正向布尔）
 
 ```python
 class Config(BaseModel):
-    uniagent: Settings = Field(default_factory=Settings)
+    uniagent_model: str | None = None
+    uniagent_stream: bool = True
+    uniagent_tracing: bool = True
+    ...
+    uniagent_skills_dirs: list[str] = Field(default_factory=list)
+    uniagent_providers: dict[str, ProviderProfile] = Field(default_factory=dict)
+    uniagent_mcp_servers: dict[str, MCPServerProfile] = Field(default_factory=dict)
 ```
 
-| 配置路径（`settings.*`） | 类型与默认值 | 说明 |
+| 配置字段（`plugin_config.*` / `.env` 大写） | 类型与默认值 | 说明 |
 | :--- | :--- | :--- |
-| `default_model` | `str \| None = None` | 全局默认模型标识（如 `"openai/gpt-5"` 或 `"deepseek/deepseek-chat"`） |
-| `stream` | `bool = True` | 默认是否启用流式执行与渲染 |
-| `max_file_bytes` | `int = 52428800` | 入站附件流式下载单文件上限（默认 50MB，`0` 不限） |
-| `concurrency.mode` | `"queue" \| "reject" \| "cancel_previous"` | 同一 `session_key` 并发消息策略：排队 / 提示忙碌拒绝 / 取消上一轮 |
-| `concurrency.max_turns` | `int = 20` | 单次 `Runner.run*` 最大轮次上限 |
-| `session.backend` | `"sqlalchemy" \| "sqlite" \| "redis" \| ...` | SDK 原生 Session 存储后端（默认复用 `nonebot-plugin-orm`） |
-| `session.isolation` | `"scene" \| "member" \| "user"` | 会话隔离粒度：群共享（`scene`）/ 群内按人（`member`）/ 跨场景按人（`user`） |
-| `session.compaction` | `bool = False` | 是否外包 `OpenAIResponsesCompactionSession` 自动压缩上下文 |
-| `session.encrypt_key` | `SecretStr \| None = None` | 配置后自动外包 `EncryptSession` 透明加密落盘历史 |
-| `tracing.enabled` | `bool = True` | 是否开启 SDK Tracing（内部映射 `set_tracing_disabled(not enabled)`） |
-| `providers` | `dict[str, ProviderProfile]` | 注入 SDK `MultiProvider` 的多模型提供商配置 |
-| `mcp_servers` | `dict[str, MCPServerProfile]` | 交由 SDK `MCPServerManager` 托管生命周期的 MCP 服务池 |
+| `uniagent_model` | `str \| None = None` | 全局默认模型标识（如 `"openai/gpt-5"` 或 `"deepseek/deepseek-chat"`） |
+| `uniagent_stream` | `bool = True` | 默认是否启用流式执行与渲染 |
+| `uniagent_max_file_bytes` | `int = 52428800` | 入站附件流式下载单文件上限（默认 50MB，`0` 不限） |
+| `uniagent_reply_max_bytes` | `int = 3500` | 默认纯文本分段发送的 UTF-8 字节上限 |
+| `uniagent_concurrency` | `"queue" \| "reject" \| "cancel_previous"` | 同一 `session_key` 并发消息策略：排队 / 提示忙碌拒绝 / 取消上一轮 |
+| `uniagent_max_turns` | `int = 20` | 单次 `Runner.run*` 最大轮次上限 |
+| `uniagent_approval_ttl` | `int = 1800` | HITL 审批单有效期（秒） |
+| `uniagent_session_backend` | `"sqlalchemy" \| "sqlite" \| "redis" \| ...` | SDK 原生 Session 存储后端（默认复用 `nonebot-plugin-orm`） |
+| `uniagent_session_isolation` | `"scene" \| "member" \| "user"` | 会话隔离粒度：群共享（`scene`）/ 群内按人（`member`）/ 跨场景按人（`user`） |
+| `uniagent_session_compaction` | `bool = False` | 是否外包 `OpenAIResponsesCompactionSession` 自动压缩上下文 |
+| `uniagent_session_encrypt_key` | `SecretStr \| None = None` | 配置后自动外包 `EncryptSession` 透明加密落盘历史 |
+| `uniagent_tracing` | `bool = True` | 是否开启 SDK Tracing（内部映射 `set_tracing_disabled(not uniagent_tracing)`） |
+| `uniagent_skills_dirs` | `list[str] = []` | `SKILL.md` 技能目录列表（支持 `/agent skill reload` 热扫描） |
+| `uniagent_providers` | `dict[str, ProviderProfile]` | 注入 SDK `MultiProvider` 的多模型提供商配置 |
+| `uniagent_mcp_servers` | `dict[str, MCPServerProfile]` | 静态 MCP 服务池（运行时自动与 ORM 动态表合并） |
 
 ---
 

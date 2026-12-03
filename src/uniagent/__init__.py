@@ -7,21 +7,6 @@ require("uniperm")
 
 from . import commands as _commands  # noqa: F401
 from . import models as _models  # noqa: F401
-from .api import (
-    approve,
-    bind_resumable,
-    mcp_servers,
-    on_completed,
-    prepare_input,
-    register_provider,
-    register_renderer,
-    register_trace_processor,
-    reject,
-    reply,
-    resolve_approval,
-    run,
-    stream,
-)
 from .commands import (
     PERM_AGENT_ADMIN,
     PERM_AGENT_APPROVE,
@@ -31,19 +16,14 @@ from .commands import (
     agent_cmd,
     dispatch_agent,
 )
-from .config import (
-    ConcurrencySettings,
-    Config,
-    MCPServerProfile,
-    ProviderProfile,
-    SandboxSettings,
-    SessionSettings,
-    Settings,
-    TracingSettings,
-    settings,
+from .config import Config, MCPServerProfile, ProviderProfile, plugin_config
+from .context import (
+    TurnContext,
+    TurnCtx,
+    derive_session_key,
+    get_turn_context,
+    resolve_turn_context,
 )
-from .context import TurnContext, derive_session_key, resolve_turn_context
-from .depends import TurnCtx, get_turn_context
 from .exceptions import (
     AgentPluginError,
     ApprovalAlreadyResolvedError,
@@ -51,25 +31,35 @@ from .exceptions import (
     ApprovalNotFoundError,
     ApprovalScopeDeniedError,
     FileTooLargeError,
+    InvalidCommandArgError,
     ResumableAgentMissingError,
+    StdioMCPForbiddenError,
 )
 from .execution import (
     PlainChunkRenderer,
     StreamRenderer,
-    approval_service,
-    concurrency_controller,
-    renderer_registry,
+    approve,
+    bind_resumable,
+    on_completed,
+    prepare_input,
+    register_renderer,
+    reject,
+    reply,
+    run,
+    stream,
 )
 from .i18n import t
 from .runtime import (
+    SkillSpec,
     configure_tracing,
     mcp_registry,
-    provider_registry,
+    mcp_servers,
+    policy_manager,
+    register_provider,
+    register_trace_processor,
     sandbox_store,
-    session_manager,
 )
 from .types import ApprovalSummary, OutputArtifact, TurnOutcome, TurnStatus, TurnStream
-from .voice import create_voice_pipeline
 
 __plugin_meta__ = PluginMetadata(
     name=t("plugin.name"),
@@ -81,7 +71,7 @@ __plugin_meta__ = PluginMetadata(
     supported_adapters=None,
 )
 
-configure_tracing(settings)
+configure_tracing(plugin_config)
 
 _driver = get_driver()
 
@@ -89,6 +79,7 @@ _driver = get_driver()
 @_driver.on_startup
 async def _on_startup() -> None:
     await mcp_registry.startup()
+    policy_manager.reload_skills()
 
 
 @_driver.on_shutdown
@@ -104,9 +95,9 @@ __all__ = [
     "ApprovalNotFoundError",
     "ApprovalScopeDeniedError",
     "ApprovalSummary",
-    "ConcurrencySettings",
     "Config",
     "FileTooLargeError",
+    "InvalidCommandArgError",
     "MCPServerProfile",
     "OutputArtifact",
     "PERM_AGENT_ADMIN",
@@ -116,11 +107,9 @@ __all__ = [
     "PlainChunkRenderer",
     "ProviderProfile",
     "ResumableAgentMissingError",
-    "SandboxSettings",
-    "SessionSettings",
-    "Settings",
+    "SkillSpec",
+    "StdioMCPForbiddenError",
     "StreamRenderer",
-    "TracingSettings",
     "TurnContext",
     "TurnCtx",
     "TurnOutcome",
@@ -128,32 +117,22 @@ __all__ = [
     "TurnStream",
     "agent_alc",
     "agent_cmd",
-    "approval_service",
     "approve",
     "bind_resumable",
-    "concurrency_controller",
-    "configure_tracing",
-    "create_voice_pipeline",
     "derive_session_key",
     "dispatch_agent",
     "get_turn_context",
-    "mcp_registry",
     "mcp_servers",
     "on_completed",
+    "plugin_config",
+    "policy_manager",
     "prepare_input",
-    "provider_registry",
     "register_provider",
     "register_renderer",
     "register_trace_processor",
     "reject",
-    "renderer_registry",
     "reply",
-    "resolve_approval",
     "resolve_turn_context",
     "run",
-    "sandbox_store",
-    "session_manager",
-    "settings",
     "stream",
-    "t",
 ]

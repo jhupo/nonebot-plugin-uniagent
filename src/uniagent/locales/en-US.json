@@ -3,12 +3,12 @@
     "plugin": {
       "name": "UniAgent",
       "description": "Full-featured OpenAI Agents SDK runtime for NoneBot2.",
-      "usage": "/agent clear|approve|reject|pending|mcp|sandbox"
+      "usage": "/agent clear|approve|reject|pending|mcp|tool|skill|sandbox"
     },
     "cmd": {
       "agent": {
-        "desc": "Manage agent sessions, HITL approvals, MCP servers, and sandboxes",
-        "example": "/agent pending\n/agent approve ap_123456\n/agent clear --sandbox"
+        "desc": "Manage agent sessions, HITL approvals, MCP servers, tools, skills, and sandboxes",
+        "example": "/agent pending\n/agent tool disable restart_node\n/agent skill list\n/agent mcp list"
       },
       "clear": {
         "help": "Clear conversation history for the current session",
@@ -27,9 +27,32 @@
         "help": "List pending approval requests for the current session"
       },
       "mcp": {
-        "help": "Inspect or reload managed MCP servers",
-        "list": "List configured MCP servers and connection status",
-        "reload": "Reconnect all configured MCP servers"
+        "help": "Manage configured and dynamic MCP servers",
+        "list": "List MCP servers and connection status",
+        "add": "Add or update a dynamic MCP server",
+        "remove": "Remove a dynamic MCP server",
+        "enable": "Enable a dynamic MCP server",
+        "disable": "Disable a dynamic MCP server",
+        "reload": "Reload and reconnect all enabled MCP servers",
+        "arg_transport": "Transport type: streamable_http | sse | stdio",
+        "arg_url": "Remote MCP endpoint URL (for sse / streamable_http)",
+        "arg_command": "Executable command (for stdio, SUPERUSER only)"
+      },
+      "tool": {
+        "help": "Manage runtime tool enablement and HITL approval policies",
+        "list": "List observed tools and active policies for this session",
+        "enable": "Enable a tool for this session or globally",
+        "disable": "Disable a tool for this session or globally",
+        "approval": "Set dynamic approval policy (on|off|default) for a tool",
+        "arg_global": "Apply policy globally instead of current session"
+      },
+      "skill": {
+        "help": "Manage discovered SKILL.md skills",
+        "list": "List discovered skills and active status",
+        "enable": "Enable a skill for this session or globally",
+        "disable": "Disable a skill for this session or globally",
+        "reload": "Rescan skill directories from disk",
+        "arg_global": "Apply policy globally instead of current session"
       },
       "sandbox": {
         "help": "Inspect or release persistent sandbox states",
@@ -53,8 +76,21 @@
       "session_cleared_sandbox": "Cleared conversation history and sandbox state for '{session_key}'.",
       "mcp_empty": "No MCP servers configured.",
       "mcp_header": "MCP servers ({active}/{total} active):",
-      "mcp_item": "- {name} [{transport}] => {status}",
+      "mcp_item": "- {name} [{transport}, {source}] => {status}",
+      "mcp_added": "Saved MCP server '{name}' ({transport}). Run `/agent mcp reload` to connect.",
+      "mcp_removed": "Removed dynamic MCP server '{name}'.",
+      "mcp_not_found": "Dynamic MCP server '{name}' not found.",
+      "mcp_toggled": "MCP server '{name}' is now {state}.",
       "mcp_reloaded": "Reloaded MCP servers ({active}/{total} active).",
+      "tool_empty": "No tools observed or configured yet.",
+      "tool_header": "Tools for '{scope}' ({count}):",
+      "tool_item": "- {name} | enabled={enabled} | approval={approval}",
+      "tool_updated": "Tool '{name}' updated for scope '{scope}' (enabled={enabled}, approval={approval}).",
+      "skill_empty": "No skills discovered in configured directories.",
+      "skill_header": "Skills for '{scope}' ({count}):",
+      "skill_item": "- {name} | enabled={enabled} | {desc}",
+      "skill_updated": "Skill '{name}' updated for scope '{scope}' (enabled={enabled}).",
+      "skill_reloaded": "Reloaded {count} skill(s) from disk.",
       "sandbox_empty": "No persistent sandbox states stored.",
       "sandbox_header": "Persistent sandbox states ({count}):",
       "sandbox_item": "- {session_key} (agent={agent})",
@@ -70,7 +106,9 @@
       "approval_expired": "Approval '{approval_id}' has expired.",
       "approval_scope_denied": "Approval '{approval_id}' belongs to another session (requires uniagent.admin).",
       "resumable_agent_missing": "Agent '{key}' for approval '{approval_id}' is not bound for cross-restart resumption.",
-      "file_too_large": "File size ({size} bytes) exceeds maximum allowed ({limit} bytes)."
+      "file_too_large": "File size ({size} bytes) exceeds maximum allowed ({limit} bytes).",
+      "stdio_mcp_forbidden": "Adding stdio MCP server '{name}' requires SUPERUSER permission.",
+      "invalid_command_arg": "Invalid command argument: {detail}"
     }
   }
 }

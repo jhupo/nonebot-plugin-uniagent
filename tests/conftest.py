@@ -17,7 +17,7 @@ def pytest_configure() -> None:
         alembic_startup_check=False,
         sqlalchemy_database_url=_DEFAULT_DB_URL,
         sqlalchemy_binds={"uniperm": _PERM_DB_URL, "uniagent": _AGENT_DB_URL},
-        uniagent={"tracing": {"enabled": False}},
+        uniagent_tracing=False,
     )
     nonebot.load_plugin("uniagent")
 

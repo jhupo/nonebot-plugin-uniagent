@@ -5,7 +5,7 @@ from typing import Any, Protocol
 from nonebot import logger
 from pydantic import BaseModel
 
-from ..config import settings
+from ..config import plugin_config
 from ..context import TurnContext
 from ..i18n import t
 from ..types import ApprovalSummary, OutputArtifact, TurnOutcome
@@ -52,7 +52,7 @@ class PlainChunkRenderer:
     async def _send_text(self, text: str) -> None:
         if not text or self.ctx.bot is None or self.ctx.event is None:
             return
-        chunks = split_utf8_chunks(text, max_bytes=settings.reply_max_bytes)
+        chunks = split_utf8_chunks(text, max_bytes=plugin_config.uniagent_reply_max_bytes)
         for chunk in chunks:
             await self.ctx.bot.send(self.ctx.event, chunk)
 
@@ -134,3 +134,8 @@ class RendererRegistry:
 
 
 renderer_registry = RendererRegistry()
+
+
+def register_renderer(adapter_name: str, factory: RendererFactory) -> None:
+    """Register a custom StreamRenderer factory for a NoneBot2 adapter name."""
+    renderer_registry.register(adapter_name, factory)

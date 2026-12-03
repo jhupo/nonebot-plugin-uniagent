@@ -17,52 +17,6 @@ class ProviderProfile(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
 
 
-class SessionSettings(BaseModel):
-    """Conversation history backend, isolation granularity, and wrappers."""
-
-    backend: Literal[
-        "sqlalchemy",
-        "sqlite",
-        "redis",
-        "mongodb",
-        "dapr",
-        "conversations",
-        "memory",
-    ] = "sqlalchemy"
-    isolation: Literal["scene", "member", "user"] = "scene"
-    sqlite_path: str | None = None
-    redis_url: str | None = None
-    mongodb_url: str | None = None
-    compaction: bool = False
-    encrypt_key: SecretStr | None = None
-
-
-class SandboxSettings(BaseModel):
-    """Sandbox lifecycle and cleanup configuration."""
-
-    mode: Literal["ephemeral", "persistent"] = "ephemeral"
-    idle_ttl_seconds: int = Field(default=1800, ge=0)
-    workspace_inbox: str = "inbox"
-    workspace_outbox: str = "outbox"
-
-
-class TracingSettings(BaseModel):
-    """SDK tracing and observability settings."""
-
-    enabled: bool = True
-    api_key: SecretStr | None = None
-    include_sensitive_data: bool = True
-
-
-class ConcurrencySettings(BaseModel):
-    """Per-session concurrency policy and turn budget."""
-
-    mode: Literal["queue", "reject", "cancel_previous"] = "queue"
-    max_turns: int = Field(default=20, ge=1)
-    stream_throttle_ms: int = Field(default=400, ge=50)
-    approval_ttl_seconds: int = Field(default=1800, ge=60)
-
-
 class MCPServerProfile(BaseModel):
     """Declarative MCP server definition managed by SDK MCPServerManager."""
 
@@ -76,25 +30,39 @@ class MCPServerProfile(BaseModel):
     timeout: float = Field(default=10.0, gt=0)
 
 
-class Settings(BaseModel):
-    """Scoped settings for uniagent (configured under UNIAGENT in NoneBot2)."""
-
-    default_model: str | None = None
-    stream: bool = True
-    max_file_bytes: int = Field(default=50 * 1024 * 1024, ge=0)
-    reply_max_bytes: int = Field(default=3500, ge=0)
-    concurrency: ConcurrencySettings = Field(default_factory=ConcurrencySettings)
-    session: SessionSettings = Field(default_factory=SessionSettings)
-    sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
-    tracing: TracingSettings = Field(default_factory=TracingSettings)
-    providers: dict[str, ProviderProfile] = Field(default_factory=dict)
-    mcp_servers: dict[str, MCPServerProfile] = Field(default_factory=dict)
-
-
 class Config(BaseModel):
-    """Root NoneBot2 plugin config exposing the single `uniagent` namespace."""
+    """Flat, env-friendly NoneBot2 plugin configuration for uniagent."""
 
-    uniagent: Settings = Field(default_factory=Settings)
+    uniagent_model: str | None = None
+    uniagent_stream: bool = True
+    uniagent_tracing: bool = True
+    uniagent_tracing_api_key: SecretStr | None = None
+    uniagent_tracing_sensitive_data: bool = True
+    uniagent_max_turns: int = Field(default=20, ge=1)
+    uniagent_concurrency: Literal["queue", "reject", "cancel_previous"] = "queue"
+    uniagent_approval_ttl: int = Field(default=1800, ge=60)
+    uniagent_session_backend: Literal[
+        "sqlalchemy",
+        "sqlite",
+        "redis",
+        "mongodb",
+        "dapr",
+        "conversations",
+        "memory",
+    ] = "sqlalchemy"
+    uniagent_session_isolation: Literal["scene", "member", "user"] = "scene"
+    uniagent_session_sqlite_path: str | None = None
+    uniagent_session_redis_url: str | None = None
+    uniagent_session_mongodb_url: str | None = None
+    uniagent_session_compaction: bool = False
+    uniagent_session_encrypt_key: SecretStr | None = None
+    uniagent_sandbox_mode: Literal["ephemeral", "persistent"] = "ephemeral"
+    uniagent_sandbox_idle_ttl: int = Field(default=1800, ge=0)
+    uniagent_max_file_bytes: int = Field(default=50 * 1024 * 1024, ge=0)
+    uniagent_reply_max_bytes: int = Field(default=3500, ge=0)
+    uniagent_skills_dirs: list[str] = Field(default_factory=list)
+    uniagent_providers: dict[str, ProviderProfile] = Field(default_factory=dict)
+    uniagent_mcp_servers: dict[str, MCPServerProfile] = Field(default_factory=dict)
 
 
-settings: Settings = get_plugin_config(Config).uniagent
+plugin_config: Config = get_plugin_config(Config)

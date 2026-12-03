@@ -1,8 +1,11 @@
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from nonebot.adapters import Bot, Event
+from nonebot.params import Depends
 from uniperm import PermContext, resolve_perm_context
+
+from .config import plugin_config
 
 
 @dataclass
@@ -38,14 +41,22 @@ async def resolve_turn_context(
     bot: Bot,
     event: Event,
     *,
-    isolation: Literal["scene", "member", "user"] = "scene",
+    isolation: Literal["scene", "member", "user"] | None = None,
 ) -> TurnContext:
     """Resolve PermContext and construct a TurnContext for a NoneBot2 event."""
+    mode = isolation or plugin_config.uniagent_session_isolation
     perm = await resolve_perm_context(bot, event)
-    session_key = derive_session_key(perm, isolation=isolation)
     return TurnContext(
-        session_key=session_key,
+        session_key=derive_session_key(perm, isolation=mode),
         bot=bot,
         event=event,
         perm=perm,
     )
+
+
+async def get_turn_context(bot: Bot, event: Event) -> TurnContext:
+    """Lightweight NoneBot2 dependency resolving TurnContext (zero LLM side effects)."""
+    return await resolve_turn_context(bot, event)
+
+
+TurnCtx = Annotated[TurnContext, Depends(get_turn_context)]

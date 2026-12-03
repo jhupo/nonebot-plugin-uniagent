@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nonebot-plugin-uniagent"
-version = "0.1.0"
+version = "0.2.0"
 description = "Full-featured OpenAI Agents SDK runtime and multi-agent orchestration plugin for NoneBot2."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -53,9 +53,6 @@ litellm = [
 ]
 redis = [
     "openai-agents[redis]>=0.1.0",
-]
-voice = [
-    "openai-agents[voice]>=0.1.0",
 ]
 docker = [
     "docker>=7.0.0",

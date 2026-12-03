@@ -6,14 +6,10 @@ from uuid import uuid4
 
 from agents import AgentBase, RunState, ToolApprovalItem
 from agents.result import RunResultBase
-from nonebot import require
+from nonebot_plugin_orm import get_session
 from sqlalchemy import select, update
 
-require("nonebot_plugin_orm")
-
-from nonebot_plugin_orm import get_session
-
-from ..config import settings
+from ..config import plugin_config
 from ..context import TurnContext
 from ..exceptions import (
     ApprovalAlreadyResolvedError,
@@ -95,15 +91,33 @@ class ApprovalService:
 
         state_json = result.to_state().to_string(context_serializer=lambda _: {})
         now = utcnow()
-        expires_at = now + timedelta(seconds=settings.concurrency.approval_ttl_seconds)
+        expires_at = now + timedelta(seconds=plugin_config.uniagent_approval_ttl)
         requester = context.perm.user_id if context.perm and context.perm.user_id else ""
 
-        summaries: list[ApprovalSummary] = []
-        first_item = interruptions[0]
         approval_id = f"ap_{uuid4().hex[:8]}"
-        kind = _item_kind(first_item)
-        tool_name = str(first_item.name or "unknown_tool")
-        tool_args = _parse_args(first_item.arguments)
+        if len(interruptions) == 1:
+            first_item = interruptions[0]
+            kind: Literal["tool", "mcp"] = _item_kind(first_item)
+            tool_name = str(first_item.name or "unknown_tool")
+            tool_args = _parse_args(first_item.arguments)
+        else:
+            # Expose every pending tool/MCP call in a batched interruption so nothing is
+            # approved silently when the user approves this ticket.
+            kind = "mcp" if any(_item_kind(it) == "mcp" for it in interruptions) else "tool"
+            names = [str(it.name or "unknown_tool") for it in interruptions]
+            tool_name = ", ".join(names)
+            tool_args = {
+                "calls": [
+                    {
+                        "kind": _item_kind(it),
+                        "tool": str(it.name or "unknown_tool"),
+                        "args": _parse_args(it.arguments),
+                    }
+                    for it in interruptions
+                ]
+            }
+
+        summaries: list[ApprovalSummary] = []
 
         async with get_session() as sess:
             sess.add(
@@ -254,3 +268,13 @@ class ApprovalService:
 
 
 approval_service = ApprovalService()
+
+
+def bind_resumable(
+    key: str,
+    agent: ResumableFactory,
+    *,
+    formatter: OutputFormatter | None = None,
+) -> None:
+    """Bind an Agent or factory to `key` for cross-restart HITL approval resumption."""
+    approval_service.bind_resumable(key, agent, formatter=formatter)

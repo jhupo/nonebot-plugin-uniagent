@@ -1,4 +1,5 @@
 import asyncio
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -10,7 +11,7 @@ class SessionConcurrencyController:
     """Coordinate per-session concurrent turns via queue, reject, or cancel_previous."""
 
     def __init__(self) -> None:
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._active_tasks: dict[str, asyncio.Task[object]] = {}
 
     def _get_lock(self, session_key: str) -> asyncio.Lock:

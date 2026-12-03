@@ -1,7 +1,7 @@
 import inspect
 import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, overload
 
 from agents import (
     AgentBase,
@@ -21,11 +21,17 @@ from agents.stream_events import (
 )
 from nonebot import logger
 
-from ..config import settings
+from ..config import plugin_config
 from ..context import TurnContext
 from ..i18n import t
-from ..runtime import mcp_registry, provider_registry, sandbox_store, session_manager
-from ..types import OutputArtifact, TurnOutcome, TurnStream
+from ..runtime import (
+    mcp_registry,
+    policy_manager,
+    provider_registry,
+    sandbox_store,
+    session_manager,
+)
+from ..types import OutputArtifact, TOutput, TurnOutcome, TurnStream
 from .concurrency import concurrency_controller
 from .hitl import OutputFormatter, approval_service
 from .media import extract_artifacts
@@ -72,15 +78,46 @@ class CompletionHookRegistry:
 completion_hooks = CompletionHookRegistry()
 
 
-def _prepare_agent(
+def on_completed(
+    agent: AgentBase[Any],
+) -> Callable[[CompletionCallback], CompletionCallback]:
+    """Register a weak-keyed callback invoked when `agent` completes (direct or HITL resumed)."""
+
+    def _decorator(fn: CompletionCallback) -> CompletionCallback:
+        completion_hooks.register(agent, fn)
+        return fn
+
+    return _decorator
+
+
+async def _prepare_agent(
     agent: AgentBase[Any],
     *,
+    session_key: str,
     output_type: type[Any] | None = None,
     mcp_server_names: Sequence[str] | None = None,
 ) -> AgentBase[Any]:
+    policy_manager.observe_agent_tools(agent)
     clone_kwargs: dict[str, Any] = {}
     if output_type is not None:
         clone_kwargs["output_type"] = output_type
+
+    orig_tools = list(getattr(agent, "tools", ()))
+    if orig_tools:
+        new_tools = await policy_manager.apply_tool_policies(orig_tools, session_key)
+        if len(new_tools) != len(orig_tools) or any(
+            a is not b for a, b in zip(new_tools, orig_tools, strict=False)
+        ):
+            clone_kwargs["tools"] = new_tools
+
+    skills = await policy_manager.active_skills(session_key)
+    if skills:
+        base_inst = getattr(agent, "instructions", None)
+        if base_inst is None or isinstance(base_inst, str):
+            skill_blocks = "\n\n".join(f"### Skill: {s.name}\n{s.body}" for s in skills)
+            prefix = f"{base_inst.rstrip()}\n\n" if base_inst else ""
+            clone_kwargs["instructions"] = f"{prefix}## Active Skills\n\n{skill_blocks}"
+
     if mcp_server_names:
         existing = list(getattr(agent, "mcp_servers", ()))
         extra = mcp_registry.get_active_servers(*mcp_server_names)
@@ -89,6 +126,7 @@ def _prepare_agent(
             if srv not in merged:
                 merged.append(srv)
         clone_kwargs["mcp_servers"] = merged
+
     if clone_kwargs and hasattr(agent, "clone"):
         return agent.clone(**clone_kwargs)
     return agent
@@ -128,6 +166,7 @@ def _extract_status_text(ev: StreamEvent) -> str | None:
 
 async def _finalize_result(
     starting_agent: AgentBase[Any],
+    prepared_agent: AgentBase[Any],
     result: RunResultBase,
     context: TurnContext,
     *,
@@ -136,7 +175,7 @@ async def _finalize_result(
 ) -> TurnOutcome[Any]:
     if getattr(result, "interruptions", None):
         approvals = await approval_service.create_approvals(
-            starting_agent,
+            prepared_agent,
             result,
             context,
             resumable_key=resumable_key,
@@ -149,6 +188,7 @@ async def _finalize_result(
             approvals=approvals,
         )
 
+    await sandbox_store.capture_result(context.session_key, starting_agent.name, result)
     artifacts: list[OutputArtifact] = extract_artifacts(result)
     outcome = TurnOutcome(
         status="completed",
@@ -170,7 +210,7 @@ async def _assemble_run_kwargs(
     if "session" not in kwargs and use_session:
         kwargs["session"] = await session_manager.get_session(context.session_key)
     if "max_turns" not in kwargs:
-        kwargs["max_turns"] = settings.concurrency.max_turns
+        kwargs["max_turns"] = plugin_config.uniagent_max_turns
 
     sandbox_cfg = await sandbox_store.make_run_config(context.session_key)
     overrides = kwargs.pop("run_config", None)
@@ -183,7 +223,35 @@ async def _assemble_run_kwargs(
     return kwargs
 
 
-async def execute_run(
+@overload
+async def run(
+    agent: AgentBase[Any],
+    input_data: Any,
+    *,
+    output_type: type[TOutput],
+    context: TurnContext | None = None,
+    session_key: str | None = None,
+    mcp_servers: Sequence[str] | None = None,
+    resumable_key: str = "",
+    **run_kwargs: Any,
+) -> TurnOutcome[TOutput]: ...
+
+
+@overload
+async def run(
+    agent: AgentBase[Any],
+    input_data: Any,
+    *,
+    output_type: None = None,
+    context: TurnContext | None = None,
+    session_key: str | None = None,
+    mcp_servers: Sequence[str] | None = None,
+    resumable_key: str = "",
+    **run_kwargs: Any,
+) -> TurnOutcome[Any]: ...
+
+
+async def run(
     agent: AgentBase[Any],
     input_data: Any,
     *,
@@ -194,11 +262,17 @@ async def execute_run(
     resumable_key: str = "",
     **run_kwargs: Any,
 ) -> TurnOutcome[Any]:
+    """Execute a native SDK Agent/SandboxAgent and return TurnOutcome without sending replies."""
     ctx = context or TurnContext(session_key=session_key or f"ephemeral:{agent.name}")
-    prepared = _prepare_agent(agent, output_type=output_type, mcp_server_names=mcp_servers)
+    prepared = await _prepare_agent(
+        agent,
+        session_key=ctx.session_key,
+        output_type=output_type,
+        mcp_server_names=mcp_servers,
+    )
 
     async with concurrency_controller.acquire(
-        ctx.session_key, mode=settings.concurrency.mode
+        ctx.session_key, mode=plugin_config.uniagent_concurrency
     ) as acquired:
         if not acquired:
             return TurnOutcome(status="busy")
@@ -209,13 +283,14 @@ async def execute_run(
             return TurnOutcome(status="guardrail_blocked", blocked_reason=str(exc))
         return await _finalize_result(
             agent,
+            prepared,
             result,
             ctx,
             resumable_key=resumable_key,
         )
 
 
-def execute_stream(
+def stream(
     agent: AgentBase[Any],
     input_data: Any,
     *,
@@ -227,13 +302,19 @@ def execute_stream(
     formatter: OutputFormatter | None = None,
     **run_kwargs: Any,
 ) -> TurnStream[Any]:
+    """Return a TurnStream exposing raw SDK StreamEvents, cancel(), and final outcome()."""
     ctx = context or TurnContext(session_key=session_key or f"ephemeral:{agent.name}")
-    prepared = _prepare_agent(agent, output_type=output_type, mcp_server_names=mcp_servers)
     holder: dict[str, Any] = {"outcome": None, "stream_result": None}
 
     async def _gen() -> AsyncIterator[StreamEvent]:
+        prepared = await _prepare_agent(
+            agent,
+            session_key=ctx.session_key,
+            output_type=output_type,
+            mcp_server_names=mcp_servers,
+        )
         async with concurrency_controller.acquire(
-            ctx.session_key, mode=settings.concurrency.mode
+            ctx.session_key, mode=plugin_config.uniagent_concurrency
         ) as acquired:
             if not acquired:
                 holder["outcome"] = TurnOutcome(status="busy")
@@ -246,6 +327,7 @@ def execute_stream(
                     yield ev
                 holder["outcome"] = await _finalize_result(
                     agent,
+                    prepared,
                     stream_res,
                     ctx,
                     resumable_key=resumable_key,
@@ -268,7 +350,10 @@ def execute_stream(
     return TurnStream(_gen(), _get_outcome, _cancel)
 
 
-async def execute_reply(
+_start_stream = stream
+
+
+async def reply(
     agent: AgentBase[Any],
     input_data: Any,
     *,
@@ -282,13 +367,15 @@ async def execute_reply(
     resumable_key: str = "",
     **run_kwargs: Any,
 ) -> TurnOutcome[Any]:
+    """Execute an Agent/SandboxAgent, render output + artifacts, and return TurnOutcome."""
     active_renderer = renderer or renderer_registry.resolve(context)
-    use_stream = settings.stream if stream is None else stream
-    prepared = _prepare_agent(agent, output_type=output_type, mcp_server_names=mcp_servers)
-    is_structured = _is_structured_agent(prepared)
+    use_stream = plugin_config.uniagent_stream if stream is None else stream
+    is_structured = (
+        output_type is not None and output_type is not str
+    ) or _is_structured_agent(agent)
 
     if not use_stream:
-        outcome = await execute_run(
+        outcome = await run(
             agent,
             input_data,
             output_type=output_type,
@@ -301,7 +388,7 @@ async def execute_reply(
         return outcome
 
     await active_renderer.on_start(context)
-    ts = execute_stream(
+    ts = _start_stream(
         agent,
         input_data,
         output_type=output_type,
@@ -369,11 +456,51 @@ async def resume_approval(
         allow_cross_session=allow_cross_session,
     )
     if render and context.bot is not None and context.event is not None:
-        return await execute_reply(
+        return await reply(
             agent,
             state,
             context=context,
             formatter=formatter,
             **run_kwargs,
         )
-    return await execute_run(agent, state, context=context, **run_kwargs)
+    return await run(agent, state, context=context, **run_kwargs)
+
+
+async def approve(
+    approval_id: str,
+    *,
+    context: TurnContext,
+    allow_cross_session: bool = False,
+    render: bool = True,
+    **run_kwargs: Any,
+) -> TurnOutcome[Any]:
+    """Approve a pending HITL request and resume execution."""
+    return await resume_approval(
+        approval_id,
+        decision="approve",
+        context=context,
+        allow_cross_session=allow_cross_session,
+        render=render,
+        **run_kwargs,
+    )
+
+
+async def reject(
+    approval_id: str,
+    *,
+    context: TurnContext,
+    reason: str = "",
+    allow_cross_session: bool = False,
+    render: bool = True,
+    **run_kwargs: Any,
+) -> TurnOutcome[Any]:
+    """Reject a pending HITL request and resume execution."""
+    return await resume_approval(
+        approval_id,
+        decision="reject",
+        context=context,
+        reason=reason,
+        allow_cross_session=allow_cross_session,
+        render=render,
+        **run_kwargs,
+    )

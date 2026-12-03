@@ -1,15 +1,11 @@
 from pathlib import Path
 from typing import Any
 
+import nonebot_plugin_orm as nb_orm
 from agents import OpenAIResponsesCompactionSession, Session
 from agents.memory.session import SessionABC
-from nonebot import require
 
-require("nonebot_plugin_orm")
-
-import nonebot_plugin_orm as nb_orm
-
-from ..config import Settings, settings
+from ..config import Config, plugin_config
 
 
 class _InMemorySession(SessionABC):
@@ -39,12 +35,12 @@ class _InMemorySession(SessionABC):
 class SessionManager:
     """Create SDK-native Session backends with optional EncryptSession & Compaction wrappers."""
 
-    def __init__(self, cfg: Settings) -> None:
+    def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
         self._memory_sessions: dict[str, _InMemorySession] = {}
-        self._sqlalchemy_tables_ready = False
 
     async def _get_orm_engine(self) -> Any:
+        # nonebot-plugin-orm exposes AsyncEngine instances via _engines (no public get_engine yet).
         engines = getattr(nb_orm, "_engines", {})
         if "uniagent" in engines:
             return engines["uniagent"]
@@ -53,8 +49,7 @@ class SessionManager:
         raise RuntimeError("nonebot_plugin_orm has not been initialized yet.")
 
     async def get_session(self, session_key: str) -> Session:
-        s_cfg = self._cfg.session
-        backend = s_cfg.backend
+        backend = self._cfg.uniagent_session_backend
         base: Any
 
         if backend == "memory":
@@ -63,32 +58,38 @@ class SessionManager:
             from agents.extensions.memory.sqlalchemy_session import SQLAlchemySession
 
             engine = await self._get_orm_engine()
-            create_tables = not self._sqlalchemy_tables_ready
             base = SQLAlchemySession(
                 session_key,
                 engine=engine,
-                create_tables=create_tables,
+                create_tables=True,
                 sessions_table="uniagent_sessions",
                 messages_table="uniagent_messages",
+                ensure_ascii=False,
             )
-            self._sqlalchemy_tables_ready = True
         elif backend == "sqlite":
             from agents.memory.sqlite_session import SQLiteSession
 
-            db_path = Path(s_cfg.sqlite_path) if s_cfg.sqlite_path else ":memory:"
-            base = SQLiteSession(session_key, db_path)
+            raw_path = self._cfg.uniagent_session_sqlite_path
+            if not raw_path:
+                raise ValueError(
+                    "uniagent_session_sqlite_path is required for backend='sqlite' "
+                    "(use backend='memory' for ephemeral storage)."
+                )
+            base = SQLiteSession(session_key, Path(raw_path))
         elif backend == "redis":
             from agents.extensions.memory.redis_session import RedisSession
 
-            if not s_cfg.redis_url:
-                raise ValueError("session.redis_url is required when session.backend='redis'.")
-            base = RedisSession.from_url(session_key, url=s_cfg.redis_url)
+            if not self._cfg.uniagent_session_redis_url:
+                raise ValueError("uniagent_session_redis_url is required for backend='redis'.")
+            base = RedisSession.from_url(session_key, url=self._cfg.uniagent_session_redis_url)
         elif backend == "mongodb":
             from agents.extensions.memory.mongodb_session import MongoDBSession
 
-            if not s_cfg.mongodb_url:
-                raise ValueError("session.mongodb_url is required when session.backend='mongodb'.")
-            base = MongoDBSession.from_url(session_key, url=s_cfg.mongodb_url)
+            if not self._cfg.uniagent_session_mongodb_url:
+                raise ValueError("uniagent_session_mongodb_url is required for backend='mongodb'.")
+            base = MongoDBSession.from_url(
+                session_key, url=self._cfg.uniagent_session_mongodb_url
+            )
         elif backend == "dapr":
             from agents.extensions.memory.dapr_session import DaprSession
 
@@ -101,16 +102,16 @@ class SessionManager:
             raise ValueError(f"Unsupported session backend: {backend}")
 
         wrapped: Any = base
-        if s_cfg.encrypt_key is not None:
+        if self._cfg.uniagent_session_encrypt_key is not None:
             from agents.extensions.memory.encrypt_session import EncryptedSession
 
             wrapped = EncryptedSession(
                 session_id=session_key,
                 underlying_session=wrapped,
-                encryption_key=s_cfg.encrypt_key.get_secret_value(),
+                encryption_key=self._cfg.uniagent_session_encrypt_key.get_secret_value(),
             )
 
-        if s_cfg.compaction:
+        if self._cfg.uniagent_session_compaction:
             wrapped = OpenAIResponsesCompactionSession(
                 session_id=session_key,
                 underlying_session=wrapped,
@@ -123,4 +124,4 @@ class SessionManager:
         await sess.clear_session()
 
 
-session_manager = SessionManager(settings)
+session_manager = SessionManager(plugin_config)

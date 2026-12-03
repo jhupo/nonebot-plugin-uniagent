@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from nonebot import require
-from sqlalchemy import JSON, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 require("nonebot_plugin_orm")
@@ -45,3 +45,48 @@ class SandboxState(Model):
     session_state_json: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class MCPServerRecord(Model):
+    """Dynamically managed MCP server configuration stored in ORM."""
+
+    __tablename__ = "uniagent_mcp_server"
+
+    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    transport: Mapped[str] = mapped_column(String(32), default="streamable_http")
+    command: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    args: Mapped[list[str]] = mapped_column(JSON, default=list)
+    env: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    headers: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ToolPolicyRecord(Model):
+    """Per-session or global enablement and approval override for agent tools."""
+
+    __tablename__ = "uniagent_tool_policy"
+    __table_args__ = (UniqueConstraint("scope_key", "tool_name", name="uq_uniagent_tool_policy"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope_key: Mapped[str] = mapped_column(String(256), index=True)
+    tool_name: Mapped[str] = mapped_column(String(128), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    require_approval: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SkillPolicyRecord(Model):
+    """Per-session or global enablement override for discovered SKILL.md skills."""
+
+    __tablename__ = "uniagent_skill_policy"
+    __table_args__ = (
+        UniqueConstraint("scope_key", "skill_name", name="uq_uniagent_skill_policy"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope_key: Mapped[str] = mapped_column(String(256), index=True)
+    skill_name: Mapped[str] = mapped_column(String(128), index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
