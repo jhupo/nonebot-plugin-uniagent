@@ -584,7 +584,7 @@ async def test_dynamic_mcp_tool_and_skill_management(tmp_path: Any) -> None:
         uniagent.plugin_config.uniagent_skills_dirs = []
         uniagent.policy_manager.reload_skills()
 
-    # 4. Bare /agent & parent subcommands have fallback help handler; Literal rejects invalid args.
+    # 4. Bare /agent & parent subcommands return compact tiered help; Literal rejects invalid args.
     assert uniagent.agent_cmd.handlers[-1].call.__name__ == "_on_agent_help"
     help_root = await uniagent.dispatch_agent(
         uniagent.agent_alc.parse("/agent"), bot, ev_normal
@@ -592,7 +592,9 @@ async def test_dynamic_mcp_tool_and_skill_management(tmp_path: Any) -> None:
     help_mcp = await uniagent.dispatch_agent(
         uniagent.agent_alc.parse("/agent mcp"), bot, ev_normal
     )
-    assert "/agent" in help_root and "/agent" in help_mcp
+    assert "/agent session <...>" in help_root and "/agent mcp <...>" in help_root
+    assert "/agent mcp add" not in help_root
+    assert "/agent mcp add" in help_mcp and "/agent session" not in help_mcp
 
     bad_parse = uniagent.agent_alc.parse("/agent tool approval safe_ping invalid_mode")
     assert bad_parse.matched is False

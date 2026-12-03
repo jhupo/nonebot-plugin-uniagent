@@ -1,6 +1,15 @@
 from typing import Literal
 
-from arclet.alconna import Alconna, Args, CommandMeta, MultiVar, Option, Subcommand, store_true
+from arclet.alconna import (
+    Alconna,
+    Args,
+    Arparma,
+    CommandMeta,
+    MultiVar,
+    Option,
+    Subcommand,
+    store_true,
+)
 from nonebot_plugin_alconna import on_alconna
 from uniperm import register_node
 
@@ -24,81 +33,56 @@ register_node(
     default="deny",
 )
 
-agent_alc = Alconna(
-    "agent",
+
+def _flag_global(help_key: str) -> Option:
+    return Option(
+        "--global",
+        dest="is_global",
+        action=store_true,
+        default=False,
+        help_text=t(help_key),
+    )
+
+
+def _flag_sandbox() -> Option:
+    return Option(
+        "--sandbox",
+        action=store_true,
+        default=False,
+        help_text=t("cmd.clear.arg_sandbox"),
+    )
+
+
+SESSION_SUB = Subcommand(
+    "session",
+    Subcommand("info", help_text=t("cmd.session.info")),
+    Subcommand("list", help_text=t("cmd.session.list")),
     Subcommand(
-        "status",
-        help_text=t("cmd.status.help"),
+        "clear", Args["session_key?", str], _flag_sandbox(), help_text=t("cmd.session.clear")
     ),
+    Subcommand("pop", Args["count?", int], help_text=t("cmd.session.pop")),
+    Subcommand("cancel", Args["session_key?", str], help_text=t("cmd.session.cancel")),
+    help_text=t("cmd.session.help"),
+)
+
+MODEL_SUB = Subcommand(
+    "model",
+    Subcommand("list", help_text=t("cmd.model.list")),
     Subcommand(
-        "session",
-        Subcommand("info", help_text=t("cmd.session.info")),
-        Subcommand("list", help_text=t("cmd.session.list")),
-        Subcommand(
-            "clear",
-            Args["session_key?", str],
-            Option(
-                "--sandbox",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.clear.arg_sandbox"),
-            ),
-            help_text=t("cmd.session.clear"),
-        ),
-        Subcommand(
-            "pop",
-            Args["count?", int],
-            help_text=t("cmd.session.pop"),
-        ),
-        Subcommand(
-            "cancel",
-            Args["session_key?", str],
-            help_text=t("cmd.session.cancel"),
-        ),
-        help_text=t("cmd.session.help"),
+        "set",
+        Args["model", str],
+        _flag_global("cmd.model.arg_global"),
+        help_text=t("cmd.model.set"),
     ),
+    Subcommand("reset", _flag_global("cmd.model.arg_global"), help_text=t("cmd.model.reset")),
+    help_text=t("cmd.model.help"),
+)
+
+HITL_SUBS = (
+    Subcommand("clear", _flag_sandbox(), help_text=t("cmd.clear.help")),
+    Subcommand("approve", Args["approval_id", str], help_text=t("cmd.approve.help")),
     Subcommand(
-        "model",
-        Subcommand("list", help_text=t("cmd.model.list")),
-        Subcommand(
-            "set",
-            Args["model", str],
-            Option(
-                "--global",
-                dest="is_global",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.model.arg_global"),
-            ),
-            help_text=t("cmd.model.set"),
-        ),
-        Subcommand(
-            "reset",
-            Option(
-                "--global",
-                dest="is_global",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.model.arg_global"),
-            ),
-            help_text=t("cmd.model.reset"),
-        ),
-        help_text=t("cmd.model.help"),
-    ),
-    Subcommand(
-        "clear",
-        Option("--sandbox", action=store_true, default=False, help_text=t("cmd.clear.arg_sandbox")),
-        help_text=t("cmd.clear.help"),
-    ),
-    Subcommand(
-        "approve",
-        Args["approval_id", str],
-        help_text=t("cmd.approve.help"),
-    ),
-    Subcommand(
-        "reject",
-        Args["approval_id", str]["reason?", MultiVar(str)],
-        help_text=t("cmd.reject.help"),
+        "reject", Args["approval_id", str]["reason?", MultiVar(str)], help_text=t("cmd.reject.help")
     ),
     Subcommand(
         "pending",
@@ -111,103 +95,85 @@ agent_alc = Alconna(
         ),
         help_text=t("cmd.pending.help"),
     ),
+)
+
+MCP_SUB = Subcommand(
+    "mcp",
+    Subcommand("list", help_text=t("cmd.mcp.list")),
+    Subcommand("reload", help_text=t("cmd.mcp.reload")),
     Subcommand(
-        "mcp",
-        Subcommand("list", help_text=t("cmd.mcp.list")),
-        Subcommand("reload", help_text=t("cmd.mcp.reload")),
-        Subcommand(
-            "add",
-            Args["name", str]["transport", Literal["streamable_http", "sse", "stdio"]][
-                "target", str
-            ]["extra?", MultiVar(str)],
-            help_text=t("cmd.mcp.add"),
-        ),
-        Subcommand("remove", Args["name", str], help_text=t("cmd.mcp.remove")),
-        Subcommand("enable", Args["name", str], help_text=t("cmd.mcp.enable")),
-        Subcommand("disable", Args["name", str], help_text=t("cmd.mcp.disable")),
-        help_text=t("cmd.mcp.help"),
+        "add",
+        Args["name", str]["transport", Literal["streamable_http", "sse", "stdio"]]["target", str][
+            "extra?", MultiVar(str)
+        ],
+        help_text=t("cmd.mcp.add"),
+    ),
+    Subcommand("remove", Args["name", str], help_text=t("cmd.mcp.remove")),
+    Subcommand("enable", Args["name", str], help_text=t("cmd.mcp.enable")),
+    Subcommand("disable", Args["name", str], help_text=t("cmd.mcp.disable")),
+    help_text=t("cmd.mcp.help"),
+)
+
+TOOL_SUB = Subcommand(
+    "tool",
+    Subcommand("list", help_text=t("cmd.tool.list")),
+    Subcommand(
+        "enable",
+        Args["name", str],
+        _flag_global("cmd.tool.arg_global"),
+        help_text=t("cmd.tool.enable"),
     ),
     Subcommand(
-        "tool",
-        Subcommand("list", help_text=t("cmd.tool.list")),
-        Subcommand(
-            "enable",
-            Args["name", str],
-            Option(
-                "--global",
-                dest="is_global",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.tool.arg_global"),
-            ),
-            help_text=t("cmd.tool.enable"),
-        ),
-        Subcommand(
-            "disable",
-            Args["name", str],
-            Option(
-                "--global",
-                dest="is_global",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.tool.arg_global"),
-            ),
-            help_text=t("cmd.tool.disable"),
-        ),
-        Subcommand(
-            "approval",
-            Args["name", str]["mode", Literal["on", "off", "default"]],
-            Option(
-                "--global",
-                dest="is_global",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.tool.arg_global"),
-            ),
-            help_text=t("cmd.tool.approval"),
-        ),
-        help_text=t("cmd.tool.help"),
+        "disable",
+        Args["name", str],
+        _flag_global("cmd.tool.arg_global"),
+        help_text=t("cmd.tool.disable"),
     ),
     Subcommand(
-        "skill",
-        Subcommand("list", help_text=t("cmd.skill.list")),
-        Subcommand(
-            "enable",
-            Args["name", str],
-            Option(
-                "--global",
-                dest="is_global",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.skill.arg_global"),
-            ),
-            help_text=t("cmd.skill.enable"),
-        ),
-        Subcommand(
-            "disable",
-            Args["name", str],
-            Option(
-                "--global",
-                dest="is_global",
-                action=store_true,
-                default=False,
-                help_text=t("cmd.skill.arg_global"),
-            ),
-            help_text=t("cmd.skill.disable"),
-        ),
-        Subcommand("reload", help_text=t("cmd.skill.reload")),
-        help_text=t("cmd.skill.help"),
+        "approval",
+        Args["name", str]["mode", Literal["on", "off", "default"]],
+        _flag_global("cmd.tool.arg_global"),
+        help_text=t("cmd.tool.approval"),
+    ),
+    help_text=t("cmd.tool.help"),
+)
+
+SKILL_SUB = Subcommand(
+    "skill",
+    Subcommand("list", help_text=t("cmd.skill.list")),
+    Subcommand(
+        "enable",
+        Args["name", str],
+        _flag_global("cmd.skill.arg_global"),
+        help_text=t("cmd.skill.enable"),
     ),
     Subcommand(
-        "sandbox",
-        Subcommand("list", help_text=t("cmd.sandbox.list")),
-        Subcommand(
-            "release",
-            Args["session_key?", str],
-            help_text=t("cmd.sandbox.release"),
-        ),
-        help_text=t("cmd.sandbox.help"),
+        "disable",
+        Args["name", str],
+        _flag_global("cmd.skill.arg_global"),
+        help_text=t("cmd.skill.disable"),
     ),
+    Subcommand("reload", help_text=t("cmd.skill.reload")),
+    help_text=t("cmd.skill.help"),
+)
+
+SANDBOX_SUB = Subcommand(
+    "sandbox",
+    Subcommand("list", help_text=t("cmd.sandbox.list")),
+    Subcommand("release", Args["session_key?", str], help_text=t("cmd.sandbox.release")),
+    help_text=t("cmd.sandbox.help"),
+)
+
+agent_alc = Alconna(
+    "agent",
+    Subcommand("status", help_text=t("cmd.status.help")),
+    SESSION_SUB,
+    MODEL_SUB,
+    *HITL_SUBS,
+    MCP_SUB,
+    TOOL_SUB,
+    SKILL_SUB,
+    SANDBOX_SUB,
     meta=CommandMeta(
         description=t("cmd.agent.desc"),
         usage=t("plugin.usage"),
@@ -222,3 +188,39 @@ agent_cmd = on_alconna(
     block=True,
     priority=5,
 )
+
+
+def _format_sig(sub: Subcommand) -> str:
+    parts = [sub.name]
+    for arg in sub.args.argument:
+        parts.append(f"[{arg.name}]" if arg.optional else f"<{arg.name}>")
+    for opt in sub.options:
+        if not isinstance(opt, Subcommand):
+            parts.append(f"[{opt.name}]")
+    return " ".join(parts)
+
+
+def format_agent_help(arp: Arparma | None = None) -> str:
+    """Return compact tiered help for `/agent` or a specific parent subcommand group."""
+    top_subs = {opt.name: opt for opt in agent_alc.options if isinstance(opt, Subcommand)}
+    if arp is not None:
+        for group_name in arp.subcommands:
+            group = top_subs.get(group_name)
+            if group is not None:
+                children = [opt for opt in group.options if isinstance(opt, Subcommand)]
+                if children:
+                    lines = [f"/agent {group.name} - {group.help_text}"]
+                    for child in children:
+                        lines.append(
+                            f"  /agent {group.name} {_format_sig(child)} - {child.help_text}"
+                        )
+                    return "\n".join(lines)
+
+    lines = [f"/agent - {t('cmd.agent.desc')}", ""]
+    for sub in top_subs.values():
+        has_children = any(isinstance(opt, Subcommand) for opt in sub.options)
+        sig = f"{sub.name} <...>" if has_children else _format_sig(sub)
+        lines.append(f"  /agent {sig} - {sub.help_text}")
+    lines.append("")
+    lines.append("Tip: /agent <subcmd> | /agent --help")
+    return "\n".join(lines)
