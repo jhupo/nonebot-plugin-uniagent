@@ -8,29 +8,9 @@ from sqlalchemy import select
 
 from ..context import TurnContext, check_turn_perm
 from ..models import ToolPolicyRecord, utcnow
-from ._store import GLOBAL_SCOPE, load_scoped_rows
+from ._store import effective_tool_policies
 from .mcp import mcp_registry, resolve_mcps
 from .router import agent_router
-
-
-async def effective_tool_policies(
-    session_key: str,
-) -> dict[str, tuple[bool, bool | None, str | None]]:
-    """Resolve global + session-scoped ToolPolicyRecord overlays."""
-    rows = await load_scoped_rows(ToolPolicyRecord, session_key)
-    merged: dict[str, tuple[bool, bool | None, str | None]] = {}
-    for row in rows:
-        if row.scope_key == GLOBAL_SCOPE:
-            merged[row.tool_name] = (row.enabled, row.require_approval, row.perm_node)
-    for row in rows:
-        if row.scope_key == session_key:
-            _, prev_ap, prev_perm = merged.get(row.tool_name, (True, None, None))
-            merged[row.tool_name] = (
-                row.enabled,
-                row.require_approval if row.require_approval is not None else prev_ap,
-                row.perm_node if row.perm_node is not None else prev_perm,
-            )
-    return merged
 
 
 async def set_tool_policy(

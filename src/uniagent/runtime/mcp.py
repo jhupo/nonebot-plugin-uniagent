@@ -1,12 +1,14 @@
 from collections.abc import Sequence
 from typing import Any, Literal
 
+from agents import RunContextWrapper
 from agents.mcp import (
     MCPServer,
     MCPServerManager,
     MCPServerSse,
     MCPServerStdio,
     MCPServerStreamableHttp,
+    ToolFilterContext,
 )
 from nonebot import logger
 from nonebot_plugin_orm import get_session
@@ -15,8 +17,42 @@ from sqlalchemy import delete, select
 from ..config import Config, MCPServerProfile, plugin_config
 from ..context import TurnContext, check_turn_perm
 from ..models import MCPServerRecord, utcnow
-from ._store import ALL_AGENTS, load_binding_rows, overlay_bindings
+from ._store import ALL_AGENTS, effective_tool_policies, load_binding_rows, overlay_bindings
 from .router import agent_router
+
+
+async def mcp_tool_filter(filter_ctx: ToolFilterContext, tool: Any) -> bool:
+    """SDK-native MCPServer tool_filter enforcing ToolPolicyRecord enablement and perm_node."""
+    ctx = getattr(filter_ctx.run_context, "context", None)
+    if not isinstance(ctx, TurnContext):
+        return True
+    name = getattr(tool, "name", None)
+    if not isinstance(name, str) or not name:
+        return True
+    policies = await effective_tool_policies(ctx.session_key)
+    policy = policies.get(name)
+    if policy is None:
+        return True
+    enabled, _, perm_node = policy
+    if not enabled:
+        return False
+    return not perm_node or await check_turn_perm(ctx, perm_node)
+
+
+async def mcp_tool_approval(run_ctx: RunContextWrapper[Any], _agent: Any, tool: Any) -> bool:
+    """SDK-native MCPServer require_approval callback enforcing ToolPolicyRecord approval."""
+    ctx = getattr(run_ctx, "context", None)
+    if not isinstance(ctx, TurnContext):
+        return False
+    name = getattr(tool, "name", None)
+    if not isinstance(name, str) or not name:
+        return False
+    policies = await effective_tool_policies(ctx.session_key)
+    policy = policies.get(name)
+    if policy is None:
+        return False
+    _, req_ap, _ = policy
+    return bool(req_ap) if req_ap is not None else False
 
 
 def _instantiate_mcp_server(name: str, profile: MCPServerProfile) -> MCPServer:
@@ -31,6 +67,8 @@ def _instantiate_mcp_server(name: str, profile: MCPServerProfile) -> MCPServer:
             name=name,
             cache_tools_list=profile.cache_tools_list,
             client_session_timeout_seconds=profile.timeout,
+            tool_filter=mcp_tool_filter,
+            require_approval=mcp_tool_approval,
         )
 
     if profile.transport == "sse":
@@ -44,6 +82,8 @@ def _instantiate_mcp_server(name: str, profile: MCPServerProfile) -> MCPServer:
             name=name,
             cache_tools_list=profile.cache_tools_list,
             client_session_timeout_seconds=profile.timeout,
+            tool_filter=mcp_tool_filter,
+            require_approval=mcp_tool_approval,
         )
 
     if profile.transport == "streamable_http":
@@ -59,6 +99,8 @@ def _instantiate_mcp_server(name: str, profile: MCPServerProfile) -> MCPServer:
             name=name,
             cache_tools_list=profile.cache_tools_list,
             client_session_timeout_seconds=profile.timeout,
+            tool_filter=mcp_tool_filter,
+            require_approval=mcp_tool_approval,
         )
 
     raise ValueError(f"Unsupported MCP transport '{profile.transport}' for '{name}'.")

@@ -598,6 +598,56 @@ async def test_progressive_skills_sandbox_capability_and_unified_bindings(tmp_pa
             ev_super,
         )
         assert "Removed" in rm_out
+
+        # 6. ToolPolicyRecord also governs MCP tools via SDK tool_filter + require_approval!
+        from types import SimpleNamespace
+
+        from agents import RunContextWrapper
+        from agents.mcp import ToolFilterContext
+
+        from uniagent.config import MCPServerProfile
+        from uniagent.runtime.mcp import (
+            _instantiate_mcp_server,
+            mcp_tool_approval,
+            mcp_tool_filter,
+        )
+
+        srv = _instantiate_mcp_server(
+            "k8s_srv",
+            MCPServerProfile(transport="streamable_http", url="http://127.0.0.1:9999/mcp"),
+        )
+        assert srv.tool_filter is mcp_tool_filter
+        assert srv._needs_approval_policy is mcp_tool_approval
+
+        fake_mcp_tool = SimpleNamespace(name="delete_pod")
+        await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent tool perm delete_pod test.bind.ops"), bot, ev_super
+        )
+        await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent tool approval delete_pod on"), bot, ev_super
+        )
+        assert (
+            await mcp_tool_filter(
+                ToolFilterContext(RunContextWrapper(ctx_alice), ops_sbx, "k8s_srv"), fake_mcp_tool
+            )
+            is True
+        )
+        assert (
+            await mcp_tool_filter(
+                ToolFilterContext(RunContextWrapper(ctx_bob), ops_sbx, "k8s_srv"), fake_mcp_tool
+            )
+            is False
+        )
+        assert await mcp_tool_approval(RunContextWrapper(ctx_alice), ops_sbx, fake_mcp_tool) is True
+        await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent tool disable delete_pod"), bot, ev_super
+        )
+        assert (
+            await mcp_tool_filter(
+                ToolFilterContext(RunContextWrapper(ctx_alice), ops_sbx, "k8s_srv"), fake_mcp_tool
+            )
+            is False
+        )
     finally:
         uniagent.unmount_agent("autobiz")
         uniagent.unmount_agent("ops_sbx")

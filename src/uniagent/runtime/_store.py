@@ -4,7 +4,7 @@ from typing import Any, Literal
 from nonebot_plugin_orm import get_session
 from sqlalchemy import delete, select
 
-from ..models import ResourceBindingRecord, utcnow
+from ..models import ResourceBindingRecord, ToolPolicyRecord, utcnow
 
 GLOBAL_SCOPE = "global"
 ALL_AGENTS = "*"
@@ -21,6 +21,26 @@ async def load_scoped_rows(model_cls: Any, session_key: str) -> list[Any]:
                 )
             ).all()
         )
+
+
+async def effective_tool_policies(
+    session_key: str,
+) -> dict[str, tuple[bool, bool | None, str | None]]:
+    """Resolve global + session-scoped ToolPolicyRecord overlays."""
+    rows = await load_scoped_rows(ToolPolicyRecord, session_key)
+    merged: dict[str, tuple[bool, bool | None, str | None]] = {}
+    for row in rows:
+        if row.scope_key == GLOBAL_SCOPE:
+            merged[row.tool_name] = (row.enabled, row.require_approval, row.perm_node)
+    for row in rows:
+        if row.scope_key == session_key:
+            _, prev_ap, prev_perm = merged.get(row.tool_name, (True, None, None))
+            merged[row.tool_name] = (
+                row.enabled,
+                row.require_approval if row.require_approval is not None else prev_ap,
+                row.perm_node if row.perm_node is not None else prev_perm,
+            )
+    return merged
 
 
 async def load_binding_rows(

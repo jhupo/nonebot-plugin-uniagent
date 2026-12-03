@@ -1,4 +1,4 @@
-# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.2)
+# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.3)
 
 > 基于 **OpenAI Agents SDK (`openai-agents >= 0.26`)** + **NoneBot2 (`>= 2.5.0`)** + **`nonebot-plugin-alconna`** + **`nonebot-plugin-orm`** + **`nonebot-plugin-uniperm`** 构建的全功能智能体运行时与多插件编排底座。
 

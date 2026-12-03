@@ -2,6 +2,7 @@ from ._store import (
     ALL_AGENTS,
     GLOBAL_SCOPE,
     ResourceKind,
+    effective_tool_policies,
     list_bindings,
     load_binding_rows,
     load_scoped_rows,
@@ -9,7 +10,15 @@ from ._store import (
     remove_binding,
     set_binding,
 )
-from .mcp import ManagedMCPRegistry, list_mcps, mcp_registry, mcp_servers, resolve_mcps
+from .mcp import (
+    ManagedMCPRegistry,
+    list_mcps,
+    mcp_registry,
+    mcp_servers,
+    mcp_tool_approval,
+    mcp_tool_filter,
+    resolve_mcps,
+)
 from .providers import (
     ProviderRegistry,
     clear_model_override,
@@ -47,7 +56,7 @@ from .strategies import (
     RoutingStrategy,
     SDKRouterStrategy,
 )
-from .tools import apply_tool_policies, effective_tool_policies, list_tools, set_tool_policy
+from .tools import apply_tool_policies, list_tools, set_tool_policy
 
 __all__ = [
     "ALL_AGENTS",
@@ -82,6 +91,8 @@ __all__ = [
     "make_sandbox_skill_overrides",
     "mcp_registry",
     "mcp_servers",
+    "mcp_tool_approval",
+    "mcp_tool_filter",
     "overlay_bindings",
     "provider_registry",
     "register_provider",
