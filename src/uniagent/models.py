@@ -75,7 +75,7 @@ class ToolPolicyRecord(Model):
 
 
 class ResourceBindingRecord(Model):
-    """Unified binding of MCP server, skill, or pooled tool to a target agent and scope."""
+    """Unified binding of an MCP server or skill to a target agent and scope."""
 
     __tablename__ = "uniagent_binding"
     __table_args__ = (

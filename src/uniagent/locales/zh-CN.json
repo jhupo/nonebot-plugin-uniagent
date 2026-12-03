@@ -64,6 +64,7 @@
         "disable": "禁用指定工具（默认当前会话）",
         "approval": "设置工具动态审批策略（on|off|default）",
         "perm": "为工具绑定或清除 uniperm 权限节点（按角色可见）",
+        "arg_agent": "按指定已挂载智能体查看实时生效的工具、MCP 与技能",
         "arg_global": "应用到全局而非仅当前会话"
       },
       "route": {
@@ -76,9 +77,9 @@
         "arg_global": "应用到全局而非仅当前会话"
       },
       "bind": {
-        "help": "将 MCP 服务、技能或工具池工具定向挂载给指定智能体或沙箱智能体",
+        "help": "将 MCP 服务或技能定向挂载给指定智能体或沙箱智能体",
         "list": "列出当前会话生效的资源挂载记录",
-        "add": "挂载 MCP / 技能 / 工具到指定智能体",
+        "add": "挂载 MCP 服务或技能到指定智能体",
         "remove": "解除指定智能体的资源挂载",
         "arg_agent": "目标智能体 key，或 '*' 表示全部智能体（默认 '*'）",
         "arg_perm": "可选 uniperm 权限节点（按群/角色/个人控制可见性）",
@@ -140,6 +141,7 @@
       "tool_empty": "暂无已发现或已配置策略的工具。",
       "tool_header": "工具策略列表（作用域 `{scope}`，共 {count} 个）：",
       "tool_item": "- {name} | 启用={enabled} | 审批={approval} | 权限={perm}",
+      "tool_agent_summary": "智能体 `{agent_key}` 实时能力视图（作用域 `{scope}`）：\n- 生效工具：{active_tools}\n- 声明工具：{declared_tools}\n- 挂载 MCP：{mcp_servers}\n- 生效技能：{skills}",
       "tool_updated": "已更新作用域 `{scope}` 下工具 `{name}`（启用={enabled}，审批={approval}，权限={perm}）。",
       "route_empty": "尚未挂载任何业务插件智能体。",
       "route_header": "已挂载业务智能体（作用域 `{scope}`，固定={pin}，共 {count} 个）：",
@@ -174,7 +176,7 @@
       "approval_already_resolved": "审批单 `{approval_id}` 已处理（状态：{status}）。",
       "approval_expired": "审批单 `{approval_id}` 已过期。",
       "approval_scope_denied": "审批单 `{approval_id}` 属于其他会话，跨会话审批需要 `uniagent.admin` 权限。",
-      "resumable_agent_missing": "审批单 `{approval_id}` 对应的智能体 `{key}` 未通过 bind_resumable 绑定，重启后无法恢复。",
+      "resumable_agent_missing": "审批单 `{approval_id}` 对应的智能体 `{key}` 未通过 @uniagent.agent 注册，重启后无法恢复。",
       "file_too_large": "文件大小（{size} 字节）超出允许上限（{limit} 字节）。",
       "stdio_mcp_forbidden": "新增 stdio 本地进程 MCP 服务器 `{name}` 需要 SUPERUSER 权限。",
       "invalid_command_arg": "命令参数无效：{detail}"

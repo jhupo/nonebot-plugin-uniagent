@@ -325,56 +325,64 @@ async def test_hitl_approval_resumption_anti_replay_and_guardrail() -> None:
             _text_resp("Node node-1 is back online."),
         ]
     )
-    ops_agent = Agent[TurnContext](
-        name="hitl_ops",
-        instructions="Restart nodes when approved.",
-        model=model,
-        tools=[restart_node],
+    ops_agent = uniagent.agent(
+        Agent[TurnContext](
+            name="hitl_ops",
+            instructions="Restart nodes when approved.",
+            model=model,
+            tools=[restart_node],
+        ),
+        key="hitl_ops_key",
+        routable=False,
+        replace=True,
     )
 
     @uniagent.on_completed(ops_agent)
     async def _on_done(outcome: TurnOutcome[Any], _ctx: TurnContext) -> None:
         completed_outcomes.append(outcome)
 
-    uniagent.bind_resumable("hitl_ops_key", ops_agent)
+    try:
+        # Step 1: Tool requires approval -> paused without executing restart_node.
+        # No manual resumable_key needed: @uniagent.agent auto-wires cross-restart recovery!
+        first = await uniagent.run(
+            ops_agent,
+            "restart node-1",
+            context=ctx_ops,
+            use_session=False,
+        )
+        assert first.status == "approval_required"
+        assert len(first.approval_ids) == 1
+        assert executed == []
+        assert completed_outcomes == []
+        ap_id = first.approval_ids[0]
 
-    # Step 1: Tool requires approval -> paused without executing restart_node.
-    first = await uniagent.run(
-        ops_agent,
-        "restart node-1",
-        context=ctx_ops,
-        resumable_key="hitl_ops_key",
-        use_session=False,
-    )
-    assert first.status == "approval_required"
-    assert len(first.approval_ids) == 1
-    assert executed == []
-    assert completed_outcomes == []
-    ap_id = first.approval_ids[0]
+        # Step 2: /agent pending lists the ticket.
+        pending_out = await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent pending"), bot, ev_ops
+        )
+        assert ap_id in pending_out and "restart_node" in pending_out
 
-    # Step 2: /agent pending lists the ticket.
-    pending_out = await uniagent.dispatch_agent(
-        uniagent.agent_alc.parse("/agent pending"), bot, ev_ops
-    )
-    assert ap_id in pending_out and "restart_node" in pending_out
+        # Step 3: Cross-session approval without admin flag is denied.
+        with pytest.raises(ApprovalScopeDeniedError):
+            await uniagent.approve(
+                ap_id, context=ctx_other, allow_cross_session=False, render=False
+            )
 
-    # Step 3: Cross-session approval without admin flag is denied.
-    with pytest.raises(ApprovalScopeDeniedError):
-        await uniagent.approve(ap_id, context=ctx_other, allow_cross_session=False, render=False)
+        # Step 4: Simulate process restart by clearing memory cache -> @uniagent.agent recovers it!
+        approval_service._memory_cache.clear()
+        resumed = await uniagent.approve(
+            ap_id, context=ctx_ops, render=False, use_session=False
+        )
+        assert resumed.completed is True
+        assert resumed.output == "Node node-1 is back online."
+        assert executed == ["node-1:alice"]
+        assert len(completed_outcomes) == 1
 
-    # Step 4: Simulate process restart by clearing memory cache -> bind_resumable recovers it!
-    approval_service._memory_cache.clear()
-    resumed = await uniagent.approve(
-        ap_id, context=ctx_ops, render=False, use_session=False
-    )
-    assert resumed.completed is True
-    assert resumed.output == "Node node-1 is back online."
-    assert executed == ["node-1:alice"]
-    assert len(completed_outcomes) == 1
-
-    # Step 5: Anti-replay prevents approving the same ticket twice.
-    with pytest.raises(ApprovalAlreadyResolvedError):
-        await uniagent.approve(ap_id, context=ctx_ops, render=False)
+        # Step 5: Anti-replay prevents approving the same ticket twice.
+        with pytest.raises(ApprovalAlreadyResolvedError):
+            await uniagent.approve(ap_id, context=ctx_ops, render=False)
+    finally:
+        uniagent.unmount_agent("hitl_ops_key")
 
     # Step 6: InputGuardrail tripwire maps cleanly to status='guardrail_blocked'.
     @input_guardrail

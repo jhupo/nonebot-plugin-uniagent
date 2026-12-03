@@ -1,4 +1,4 @@
-# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.1)
+# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.2)
 
 > 基于 **OpenAI Agents SDK (`openai-agents >= 0.26`)** + **NoneBot2 (`>= 2.5.0`)** + **`nonebot-plugin-alconna`** + **`nonebot-plugin-orm`** + **`nonebot-plugin-uniperm`** 构建的全功能智能体运行时与多插件编排底座。
 
@@ -7,7 +7,7 @@
 ## 1. 设计原则与命名边界
 
 1. **Native-First 透传**：业务插件直接使用原生 `agents.Agent` / `agents.SandboxAgent`、`@function_tool`、`handoffs`、`output_type`、`ModelSettings`、`Guardrails` 与 `Skills`，不在 SDK 之外重造套壳抽象。
-2. **宿主中立（Platform-Neutral）**：核心包零平台硬编码（无钉钉/QQ/飞书/A2UI 耦合）；渠道差异通过 `TurnContext` + 可插拔 `StreamRenderer`（`register_renderer`）扩展。
+2. **宿主中立（Platform-Neutral）**：核心包零平台硬编码（无钉钉/QQ/飞书/A2UI 耦合）；渠道差异通过 `TurnContext` + 双形态 `@uniagent.renderer("<adapter>")` 扩展。
 3. **严格分层单向 DAG**：`L1 基础层 -> L2 运行时层 -> L3 执行层 -> L4 命令层 -> L5 门面导出`，禁止反向依赖与循环导入。
 4. **单职责模块与轻量无副作用 DI**：`TurnCtx` 仅毫秒级解析 `session_key` / `bot` / `event` / `perm`，绝不在依赖注入阶段触发大模型推理或网络发送；命令与执行逻辑按职责拆分到独立文件。
 5. **命名规范**：包名 `uniagent`（与 `uninfo` / `uniseg` / `uniperm` 对齐并避开 `agents` 导入冲突）；内部类不加冗余 `UniAgent` 前缀，仅 ORM 物理表名保留 `uniagent_` 前缀。
@@ -23,7 +23,7 @@ flowchart TB
     subgraph Caller["业务插件 / 入口适配器 / 定时任务"]
         M1["自定义 Matcher (on_message / on_alconna)"]
         M2["内置路由入口 (UNIAGENT_AUTO_CHAT / dispatch_agent)"]
-        AGT["原生 Agent / SandboxAgent + mount_agent() / register_tool()"]
+        AGT["原生 Agent / SandboxAgent + @uniagent.agent + Depends(extra_tools)"]
     end
 
     subgraph L1["L1 基础契约层"]
@@ -34,13 +34,12 @@ flowchart TB
     end
 
     subgraph L2["L2 SDK 运行时桥接层 (runtime/)"]
-        PRV["providers.py (MultiProvider + Tracing)"]
+        PRV["providers.py (MultiProvider + Tracing + 模型覆盖)"]
         SES["sessions.py (SessionFactory + sanitize_trailing_calls)"]
-        MCP["mcp.py (SDK MCPServerManager + DB 动态热加载)"]
+        MCP["mcp.py (SDK MCPServerManager + 动态 MCP 绑定与查询)"]
         SBX["sandbox.py (SandboxState + 空闲回收 Reaper)"]
-        SKL["skills.py (SkillCatalog + ScopedLazySkillSource + read_skill)"]
-        BND["bindings.py (ToolPool + 4 层 ResourceBindingService)"]
-        POL["policies.py (ToolPolicy + ModelOverride)"]
+        SKL["skills.py (SkillCatalog + ScopedLazySkillSource + 技能查询与绑定)"]
+        TOL["tools.py (SDK get_all_tools 内省查询 + ToolPolicy 策略过滤)"]
         RTR["router.py + strategies.py (AgentRouterRegistry + RoutingStrategy)"]
     end
 
@@ -68,7 +67,7 @@ flowchart TB
     M2 --> RTR
     CMD --> SUB --> L2 & HITL
     RUN --> CONC & PREP & MED & HITL & HOOK & REN
-    PREP --> PRV & MCP & SBX & SKL & BND & POL
+    PREP --> PRV & MCP & SBX & SKL & TOL
     RUN --> SES & RUNNER
     HITL --> RTR & RUNNER
 ```
@@ -86,15 +85,15 @@ src/uniagent/
 ├── types.py                     # TurnOutcome[TOutput] / TurnStream / TurnStatus / OutputArtifact
 ├── migrations/                  # Alembic 增量迁移 (0001 ~ 0004)
 ├── runtime/
-│   ├── providers.py             # MultiProvider 装配、RunConfig 构造与 Tracing 配置
+│   ├── _store.py                # 共享作用域行加载与 4 层绑定表读写辅助
+│   ├── providers.py             # MultiProvider 装配、Tracing 与运行时模型覆盖
 │   ├── sessions.py              # SQLAlchemy/SQLite/Redis/MongoDB/Dapr/Conversations + 断层自愈
-│   ├── mcp.py                   # SDK MCPServerManager 生命周期 + 静态/DB 合并热加载
+│   ├── mcp.py                   # SDK MCPServerManager 生命周期、MCP 绑定解析与查询
 │   ├── sandbox.py               # SandboxSessionState 持久化、活体复用与 idle reaper
-│   ├── skills.py                # 仅元数据目录索引、Sandbox 原生 ScopedLazySkillSource、普通 Agent read_skill
-│   ├── bindings.py              # ToolPool 共享工具池 + 4 层叠加 ResourceBindingService
-│   ├── policies.py              # ToolPolicy (启用/审批/权限节点) 与 ModelOverride
+│   ├── skills.py                # 仅元数据目录索引、Sandbox 原生 Skills、普通 Agent read_skill 与技能查询/绑定
+│   ├── tools.py                 # SDK AgentBase.get_all_tools() 内省查询 (list_tools) 与 ToolPolicy 过滤
 │   ├── strategies.py            # MountedAgent / RoutingStrategy Protocol / SDKRouterStrategy
-│   └── router.py                # AgentRouterRegistry (挂载、场景 Pin、RBAC 过滤、按人粘性 LRU)
+│   └── router.py                # AgentRouterRegistry (挂载、场景 Pin、RBAC、按人粘性 LRU、活体 Agent 追踪)
 ├── execution/
 │   ├── concurrency.py           # 全局 Semaphore、每会话队列上限与 coalesce 防抖合并箱
 │   ├── media.py                 # 附件下载、群聊发言人标签与合并输入拼装、Artifacts 提取
@@ -135,7 +134,7 @@ src/uniagent/
 | `uniagent_coalesce_scope` | `"user" \| "session"` | `coalesce` 合并粒度：按同用户或同会话（仍隔离权限与目标 Agent） |
 | `uniagent_coalesce_max` | `int = 10` | 单次合并批次最多吸纳的消息条数 |
 | `uniagent_tag_group_sender` | `bool = True` | 群聊共享会话下自动附加 `[sender]` 发言人标识 |
-| `uniagent_default_agent_perm` | `"allow" \| "deny"` | `mount_agent` 自动注册 `uniagent.agent.<key>` 的默认策略 |
+| `uniagent_default_agent_perm` | `"allow" \| "deny"` | `@uniagent.agent` 自动注册 `uniagent.agent.<key>` 的默认策略 |
 | `uniagent_auto_chat` | `bool = False` | 是否启用内置 `to_me()` 路由 Matcher 自动调度挂载智能体 |
 | `uniagent_approval_ttl` | `int = 1800` | HITL 审批单有效期（秒） |
 | `uniagent_session_backend` | `"sqlalchemy" \| "sqlite" \| "redis" \| ...` | SDK 原生 Session 后端（默认复用 `nonebot-plugin-orm`） |
@@ -157,15 +156,16 @@ src/uniagent/
 
 ### 4.1 即插即用多插件路由与可替换策略 (`runtime/router.py`, `runtime/strategies.py`)
 
-- **挂载即自动注册权限**：业务插件调用 `mount_agent(key, agent, description=..., perm_node=..., priority=...)` 即可接入统一路由；未指定 `perm_node` 时自动向 `uniperm` 注册 `uniagent.agent.<key>`（默认策略受 `uniagent_default_agent_perm` 控制）。
+- **双形态声明即挂载（`@uniagent.agent`）**：同时支持 `@uniagent.agent` / `@uniagent.agent(...)` 装饰工厂函数与 `ops = uniagent.agent(Agent(...))` 单表达式直包两种形式，自动复用 `agent.name` 为 `key`、`handoff_description` 或函数 docstring 为路由描述，返回值直接是原 `Agent` / `SandboxAgent`；未指定 `perm_node` 时自动向 `uniperm` 注册 `uniagent.agent.<key>`（默认策略受 `uniagent_default_agent_perm` 控制）。
 - **四级路由解析优先级**：
   1. **场景 Pin 绑定**（`/agent route pin <key>`，存储在 `uniagent_scene_route`）：仍对当前用户执行 `check_turn_perm` 权限复核，越权直接拒绝而非静默放行；
-  2. **候选集过滤**：结合 `uniagent_agent_policy`（全局/会话级启停）与当前用户 RBAC 权限，过滤出可见候选智能体；仅剩 1 个候选时直接命中（零额外 LLM 开销）；
-  3. **可插拔 `RoutingStrategy` 协议**：默认使用 `SDKRouterStrategy`（结构化输出选路 + 传入 `(session_key, user_id)` 粘性提示 `last_agent_key`）；调用 `set_routing_strategy(custom_strategy)` 可无缝切换为规则路由、提示词路由或语义检索路由；
+  2. **候选集过滤**：结合 `routable=True`、`uniagent_agent_policy`（全局/会话级启停）与当前用户 RBAC 权限，过滤出可见候选智能体；
+  3. **可插拔 `RoutingStrategy` 协议**：默认使用 `SDKRouterStrategy`（将候选智能体以 `handoff` 或 `as_tool` 组合进 `uniagent_router`，保留闲聊兜底并传入 `(session_key, user_id)` 粘性提示 `last_agent_key`）；调用 `set_routing_strategy(custom_strategy)` 可无缝切换为规则路由、提示词路由或语义检索路由；
   4. **按 `(session_key, user_id)` 有界 LRU 粘性记忆**：避免群聊中用户 A 触发的专家智能体意外劫持用户 B 的下一轮对话。
-- **零反向依赖的 HITL 恢复**：`mount_agent` 自动以 `"mounted:<key>"` 标识参与审批；`execution/hitl.py` 前向调用 `agent_router.resolve_resumable(resumable_key)` 恢复实例，无需任何逆向导入。
+- **零反向依赖的 HITL 恢复**：`@uniagent.agent(..., routable=True|False, formatter=...)` 统一承载可恢复智能体（即使直接调用 `uniagent.reply(ops_agent, ...)` 也会自动写入 `mounted:<key>`，无需单独 `bind_resumable`）；`execution/hitl.py` 前向调用 `agent_router.resolve_resumable_entry()` 恢复实例与格式化器。
+- **原生 SDK 对象透传查询**：`list_tools(ctx)`、`list_skills(ctx)`、`list_mcps(ctx)` 分别直接返回原生 SDK `Tool`、`SkillMetadata`、`MCPServer` 对象（零自定义 DTO 包装），命令层或业务层自行按需读取 `.name` / `.description` 等字段。
 
-### 4.2 SDK 原生渐进式 Skills 与统一资源绑定 (`runtime/skills.py`, `runtime/bindings.py`)
+### 4.2 SDK 原生渐进式 Skills、工具/MCP 透传与统一资源绑定 (`runtime/tools.py`, `runtime/skills.py`, `runtime/mcp.py`)
 
 #### Skills 渐进式披露（绝不把 `SKILL.md` 正文塞进 System Prompt）
 
@@ -177,13 +177,17 @@ src/uniagent/
 
 #### 统一资源绑定与 4 层叠加规则 (`ResourceBindingRecord` / `/agent bind`)
 
-将 **MCP Server**、**Skill**、**共享工具池（`register_tool`）** 统一收敛到 `uniagent_binding` 表，按由粗到细 4 层覆盖结算（更具体层级覆盖通用层级）：
+将天然可发现的跨边界资源 **MCP Server** 与 **Skill** 统一收敛到 `uniagent_binding` 表，按由粗到细 4 层覆盖结算（更具体层级覆盖通用层级）：
 
 ```text
 (*, global)  <  (*, session_key)  <  (agent_name, global)  <  (agent_name, session_key)
 ```
 
-每条绑定可附带独立 `perm_node`（由 `uniperm` 实时校验当前用户或合并批次中所有发言人的权限交集），管理员可随时通过 `/agent bind add <mcp|skill|tool> <name> [--agent <key>] [--perm <node>] [--global]` 将任意工具、技能或 MCP 动态挂载给指定普通智能体或沙箱智能体。
+每条绑定可附带独立 `perm_node`（由 `uniperm` 实时校验当前用户或合并批次中所有发言人的权限交集），管理员可随时通过 `/agent bind add <mcp|skill> <name> [--agent <key>] [--perm <node>] [--global]` 将 MCP 服务或技能动态挂载给指定普通智能体或沙箱智能体。
+
+而纯 Python `@function_tool` 保持 100% 原生代码态与零全局工具注册表：
+- 代码中通过 `Agent(tools=[...])` 或在 Handler 中配合 NoneBot2 `Depends` 传入 `extra_tools=[...]` 按请求注入（`coalesce` 并发合并按 `extra_tools` 隔离分桶，杜绝工具泄漏）；
+- 运行时由管理员通过 `/agent tool enable|disable|approval|perm` 统一控制启停、审批与角色可见性。
 
 ### 4.3 并发控制、消息合并（Coalesce）与断层自愈 (`execution/concurrency.py`, `runner.py`, `runtime/sessions.py`)
 
@@ -288,7 +292,7 @@ erDiagram
 
     UNIAGENT_BINDING {
         int id PK
-        string resource_kind "mcp | skill | tool"
+        string resource_kind "mcp | skill"
         string resource_name
         string target_agent "* | agent_name"
         string scope_key "global | session_key"
@@ -350,7 +354,7 @@ TurnStatus = Literal[
 | `uniagent.clear` | `deny` | `/agent clear`、当前会话 `info/clear/pop/cancel` |
 | `uniagent.approve` | `deny` | `/agent approve|reject|pending`（同会话内审批） |
 | `uniagent.admin` | `deny` | `status`、`model`、`route`、`bind`、`mcp`、`tool`、`skill`、`sandbox` 及跨会话管理/审批 |
-| `uniagent.agent.<key>` | `uniagent_default_agent_perm` | `mount_agent(key, ...)` 自动注册的业务智能体访问权限 |
+| `uniagent.agent.<key>` | `uniagent_default_agent_perm` | `@uniagent.agent` 自动注册的业务智能体访问权限 |
 
 ### 命令树概览（支持 `/agent` 与 `/agent <group>` 分级帮助）
 
@@ -358,9 +362,9 @@ TurnStatus = Literal[
 - `/agent session info|list|clear [session_key] [--sandbox]|pop [count]|cancel [session_key]`
 - `/agent model list|set <model> [--global]|reset [--global]`
 - `/agent route list|pin <key>|unpin|enable|disable <key> [--global]`
-- `/agent bind list [--agent <key>]|add <mcp|skill|tool> <name> [--agent <key>] [--perm <node>] [--global]|remove <mcp|skill|tool> <name> [--agent <key>] [--global]`
+- `/agent bind list [--agent <key>]|add <mcp|skill> <name> [--agent <key>] [--perm <node>] [--global]|remove <mcp|skill> <name> [--agent <key>] [--global]`
 - `/agent clear [--sandbox]` | `/agent approve <id>` | `/agent reject <id> [reason...]` | `/agent pending [--all]`
 - `/agent mcp list|reload|add <name> <transport> <target> [extra...]|remove|enable|disable <name>`
-- `/agent tool list|enable|disable <name> [--global]|approval <name> <on|off|default> [--global]|perm <name> <node> [--global]`
-- `/agent skill list|enable|disable <name> [--agent <key>] [--global]|perm <name> <node> [--agent <key>] [--global]|reload`
+- `/agent tool list [--agent <key>]|enable|disable <name> [--global]|approval <name> <on|off|default> [--global]|perm <name> <node> [--global]`（无 `--agent` 时通过 SDK `AgentBase.tools`/`get_mcp_tools()` 直查全部已挂载/活体 Agent；带 `--agent` 时调用 `prepare_agent` + `get_all_tools()` 返回实时生效工具、MCP 与技能）
+- `/agent skill list [--agent <key>]|enable|disable <name> [--agent <key>] [--global]|perm <name> <node> [--agent <key>] [--global]|reload`
 - `/agent sandbox list|release [session_key]`

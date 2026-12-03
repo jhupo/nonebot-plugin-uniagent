@@ -125,7 +125,11 @@ MCP_SUB = Subcommand(
 
 TOOL_SUB = Subcommand(
     "tool",
-    Subcommand("list", help_text=t("cmd.tool.list")),
+    Subcommand(
+        "list",
+        _opt_agent("cmd.tool.arg_agent"),
+        help_text=t("cmd.tool.list"),
+    ),
     Subcommand(
         "enable",
         Args["name", str],
@@ -182,7 +186,7 @@ BIND_SUB = Subcommand(
     ),
     Subcommand(
         "add",
-        Args["kind", Literal["mcp", "skill", "tool"]]["name", str],
+        Args["kind", Literal["mcp", "skill"]]["name", str],
         _opt_agent("cmd.bind.arg_agent"),
         Option("--perm", Args["node", str], help_text=t("cmd.bind.arg_perm")),
         _flag_global("cmd.bind.arg_global"),
@@ -190,7 +194,7 @@ BIND_SUB = Subcommand(
     ),
     Subcommand(
         "remove",
-        Args["kind", Literal["mcp", "skill", "tool"]]["name", str],
+        Args["kind", Literal["mcp", "skill"]]["name", str],
         _opt_agent("cmd.bind.arg_agent"),
         _flag_global("cmd.bind.arg_global"),
         help_text=t("cmd.bind.remove"),
@@ -200,7 +204,11 @@ BIND_SUB = Subcommand(
 
 SKILL_SUB = Subcommand(
     "skill",
-    Subcommand("list", help_text=t("cmd.skill.list")),
+    Subcommand(
+        "list",
+        _opt_agent("cmd.skill.arg_agent"),
+        help_text=t("cmd.skill.list"),
+    ),
     Subcommand(
         "enable",
         Args["name", str],

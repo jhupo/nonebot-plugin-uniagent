@@ -5,11 +5,11 @@ Full-featured **OpenAI Agents SDK (`openai-agents`)** runtime and multi-agent or
 ## Highlights
 
 - **100% Native OpenAI Agents SDK Support**: `Agent`, `SandboxAgent`, Handoffs, `as_tool`, `output_type`, `ModelSettings`, Hosted Tools, `@function_tool`, MCP (`stdio` / `sse` / `streamable_http` / `HostedMCPTool`), Sessions & Compaction, Sandbox Snapshots & Artifacts, Guardrails, HITL (`needs_approval` + durable `RunState`), Streaming, and Tracing.
-- **Plug-and-Play Multi-Plugin Routing**: Mount business agents from any NoneBot2 plugin via `mount_agent()` with automatic RBAC (`uniagent.agent.<key>`), scene pinning (`/agent route pin`), per-user stickiness, and pluggable `RoutingStrategy` (default LLM `SDKRouterStrategy`, or swap in custom prompt/embedding/rule routers via `set_routing_strategy()`).
+- **Plug-and-Play Multi-Plugin Routing**: Declare & mount business agents from any NoneBot2 plugin in one step via `@uniagent.agent` (decorator or expression form) with automatic RBAC (`uniagent.agent.<key>`), scene pinning (`/agent route pin`), per-user stickiness, and pluggable `RoutingStrategy` (default LLM `SDKRouterStrategy`, or swap in custom prompt/embedding/rule routers via `set_routing_strategy()`).
 - **SDK-Native Progressive Skills & Unified Resource Bindings**:
   - `SandboxAgent` receives native `Skills(lazy_from=ScopedLazySkillSource(...), skills_path=".agents")` with read-only `SandboxPathGrant` and per-user RBAC filtering.
   - Regular `Agent` receives a lightweight progressive index + allowlisted `read_skill` tool (with path-traversal guard and size cap) — zero full-body prompt bloat.
-  - Unified 4-tier overlay (`(*, global) < (*, session) < (agent, global) < (agent, session)`) for dynamically binding `mcp`, `skill`, and pooled `tool` resources to any agent or scope via `/agent bind`.
+  - Unified 4-tier overlay (`(*, global) < (*, session) < (agent, global) < (agent, session)`) for dynamically binding `mcp` and `skill` resources to any agent or scope via `/agent bind`; Python `@function_tool` stays 100% native (`Agent(tools=...)`, NoneBot2 `Depends` + `extra_tools`, and `/agent tool` runtime policy).
 - **Production Concurrency & Self-Healing**: Global semaphore + per-session queue limits, `queue` / `reject` / `cancel_previous` / `coalesce` (debounce + multi-message merging with per-`(user, agent)` privilege isolation), group sender tagging, dangling tool-call self-healing (`sanitize_trailing_calls`), and idle sandbox reaping.
 - **Host-Agnostic & Modular Ecosystem**: Platform-neutral `TurnContext` + pluggable `StreamRenderer`, built natively on `nonebot-plugin-orm`, `nonebot-plugin-alconna` (with tiered `/agent` help), and `nonebot-plugin-uniperm`.
 
@@ -66,25 +66,48 @@ async def _(ctx: TurnCtx, msg: UniMsg) -> None:
     await uniagent.reply(ops_agent, user_input, context=ctx)
 ```
 
-### 2. Multi-Plugin Mounting & Pluggable Routing
+### 2. Dual-Mode `@uniagent.agent`, DI `extra_tools`, & Native SDK Introspection
 
 ```python
+from typing import Annotated
+
+from agents import Agent, Tool
+from nonebot.params import Depends
 import uniagent
+from uniagent import TurnContext, TurnCtx, check_turn_perm
 
-uniagent.mount_agent(
-    "ops",
-    ops_agent,
-    description="Server operations, deployments, and incident triage.",
-    # Default perm_node: "uniagent.agent.ops" (auto-registered in uniperm)
-)
 
-# Register shared tools into the dynamic pool so admins can bind them via `/agent bind add tool ...`
-uniagent.register_tool("restart_service", restart_service)
+# Form A: @uniagent.agent decorator (auto-uses agent.name as key & docstring as description)
+@uniagent.agent
+def ops_agent() -> Agent[TurnContext]:
+    """Server operations, deployments, and incident triage."""
+    return Agent(
+        name="ops",
+        instructions="You are an operations assistant.",
+        tools=[restart_service],
+    )
 
-# Optional: enable built-in auto-chat matcher in .env (`UNIAGENT_AUTO_CHAT=true`),
-# or resolve manually in your own matcher:
-# outcome = await uniagent.dispatch_agent(user_input, context=ctx)
+
+# Form B: single expression (NoneBot2 on_command style, returns the native Agent directly)
+# ops_agent = uniagent.agent(Agent(name="ops", handoff_description="...", instructions="..."))
+
+
+# Inject per-request Python tools cleanly via NoneBot2 Depends (zero global tool registry):
+async def ops_extra_tools(ctx: TurnCtx) -> list[Tool]:
+    return [restart_service] if await check_turn_perm(ctx, "ops.restart") else []
+
+
+@chat.handle()
+async def _(
+    ctx: TurnCtx,
+    msg: UniMsg,
+    tools: Annotated[list[Tool], Depends(ops_extra_tools)],
+) -> None:
+    user_input = await uniagent.prepare_input(msg, context=ctx)
+    await uniagent.reply(ops_agent, user_input, context=ctx, extra_tools=tools)
 ```
+
+`uniagent.list_tools(ctx)`, `uniagent.list_skills(ctx)`, and `uniagent.list_mcps(ctx)` return **native SDK objects** (`Tool`, `SkillMetadata`, `MCPServer`) directly — no wrapper DTOs.
 
 To replace the default LLM router with a custom strategy (e.g. embedding / rule / custom prompt router), implement `RoutingStrategy` and call `uniagent.set_routing_strategy(my_strategy)`.
 
@@ -116,7 +139,7 @@ Run `/agent` for a compact overview or `/agent <group>` for group-specific help:
 - **Status & Session**: `/agent status`, `/agent clear [--sandbox]`, `/agent session info|list|clear|pop|cancel`
 - **HITL Approvals**: `/agent approve <id>`, `/agent reject <id> [reason]`, `/agent pending [--all]`
 - **Model & Routing**: `/agent model list|set|reset`, `/agent route list|pin|unpin|enable|disable`
-- **Dynamic Resources**: `/agent bind list|add|remove <mcp|skill|tool> <name> [--agent <key>] [--perm <node>] [--global]`
+- **Dynamic Resources**: `/agent bind list|add|remove <mcp|skill> <name> [--agent <key>] [--perm <node>] [--global]`
 - **MCP / Tool / Skill / Sandbox**: `/agent mcp ...`, `/agent tool ...`, `/agent skill ...`, `/agent sandbox ...`
 
 ## Documentation

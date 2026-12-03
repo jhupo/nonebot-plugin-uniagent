@@ -5,9 +5,9 @@ from uniperm import perm_guard
 
 from ..context import resolve_turn_context
 from ..i18n import t
-from ..runtime import GLOBAL_SCOPE, agent_router
+from ..runtime import agent_router
 from .definition import PERM_AGENT_ADMIN, agent_cmd
-from .helpers import run_agent_command
+from .helpers import resolve_cmd_scope, run_agent_command
 
 
 async def exec_route_list(bot: Bot, event: Event) -> str:
@@ -51,11 +51,7 @@ async def exec_route_toggle(arp: Arparma, bot: Bot, event: Event, *, enabled: bo
     agent_key = str(arp.query(f"route.{sub}.key")).strip().lower()
     if agent_router.get(agent_key) is None:
         return t("reply.route_not_found", agent_key=agent_key)
-    if bool(arp.query(f"route.{sub}.is_global.value", False)):
-        scope = GLOBAL_SCOPE
-    else:
-        ctx = await resolve_turn_context(bot, event)
-        scope = ctx.session_key
+    scope = await resolve_cmd_scope(arp, f"route.{sub}", bot, event)
     await agent_router.set_agent_enabled(scope, agent_key, enabled)
     return t("reply.route_updated", agent_key=agent_key, scope=scope, enabled=enabled)
 

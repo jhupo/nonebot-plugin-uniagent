@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -17,7 +18,7 @@ DEFAULT_ROUTER_INSTRUCTIONS = (
 
 @dataclass(frozen=True)
 class MountedAgent:
-    """Metadata describing a business plugin Agent mounted into the unified router."""
+    """Metadata describing a business plugin Agent declared via @uniagent.agent."""
 
     key: str
     agent: AgentBase[Any]
@@ -25,6 +26,8 @@ class MountedAgent:
     mode: Literal["handoff", "tool"] = "handoff"
     perm_node: str | None = None
     handoff_input_type: type[Any] | None = None
+    routable: bool = True
+    formatter: Callable[[Any], Any] | None = None
 
 
 class RoutingStrategy(Protocol):

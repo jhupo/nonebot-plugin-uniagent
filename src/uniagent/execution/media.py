@@ -206,6 +206,10 @@ async def prepare_input(
     return [{"role": "user", "content": content_items}]
 
 
+def _attr_or_key(obj: Any, key: str) -> Any:
+    return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+
 def extract_artifacts(result: RunResultBase | None) -> list[OutputArtifact]:
     """Extract ToolOutputImage and ToolOutputFileContent artifacts from SDK RunResult items."""
     if result is None:
@@ -216,44 +220,23 @@ def extract_artifacts(result: RunResultBase | None) -> list[OutputArtifact]:
             continue
         outputs = item.output if isinstance(item.output, list) else [item.output]
         for out in outputs:
-            if isinstance(out, dict):
-                out_type = out.get("type")
-                if out_type == "image":
-                    url = out.get("image_url")
-                    if isinstance(url, str) and url:
-                        artifacts.append(OutputArtifact(kind="image", name="image.png", url=url))
-                elif out_type == "file":
-                    fname = str(out.get("filename") or "output.bin")
-                    fdata = out.get("file_data")
-                    furl = out.get("file_url")
-                    raw = base64.b64decode(fdata) if isinstance(fdata, str) and fdata else None
-                    if raw is not None or isinstance(furl, str):
-                        artifacts.append(
-                            OutputArtifact(
-                                kind="file",
-                                name=fname,
-                                data=raw,
-                                url=furl if isinstance(furl, str) else None,
-                            )
+            kind = out.get("type") if isinstance(out, dict) else type(out).__name__
+            if kind in ("image", "ToolOutputImage"):
+                url = _attr_or_key(out, "image_url")
+                if isinstance(url, str) and url:
+                    artifacts.append(OutputArtifact(kind="image", name="image.png", url=url))
+            elif kind in ("file", "ToolOutputFileContent"):
+                fname = str(_attr_or_key(out, "filename") or "output.bin")
+                fdata = _attr_or_key(out, "file_data")
+                furl = _attr_or_key(out, "file_url")
+                raw = base64.b64decode(fdata) if isinstance(fdata, str) and fdata else None
+                if raw is not None or isinstance(furl, str):
+                    artifacts.append(
+                        OutputArtifact(
+                            kind="file",
+                            name=fname,
+                            data=raw,
+                            url=furl if isinstance(furl, str) else None,
                         )
-            else:
-                cls_name = type(out).__name__
-                if cls_name == "ToolOutputImage":
-                    url = getattr(out, "image_url", None)
-                    if isinstance(url, str) and url:
-                        artifacts.append(OutputArtifact(kind="image", name="image.png", url=url))
-                elif cls_name == "ToolOutputFileContent":
-                    fname = str(getattr(out, "filename", None) or "output.bin")
-                    fdata = getattr(out, "file_data", None)
-                    furl = getattr(out, "file_url", None)
-                    raw = base64.b64decode(fdata) if isinstance(fdata, str) and fdata else None
-                    if raw is not None or isinstance(furl, str):
-                        artifacts.append(
-                            OutputArtifact(
-                                kind="file",
-                                name=fname,
-                                data=raw,
-                                url=furl if isinstance(furl, str) else None,
-                            )
-                        )
+                    )
     return artifacts

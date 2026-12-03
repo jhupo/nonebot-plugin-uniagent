@@ -43,9 +43,12 @@ class TurnOutcome(Generic[TOutput]):
     output: TOutput | None = None
     raw_result: RunResultBase | None = None
     artifacts: list[OutputArtifact] = field(default_factory=list)
-    approval_ids: list[str] = field(default_factory=list)
     approvals: list[ApprovalSummary] = field(default_factory=list)
     blocked_reason: str | None = None
+
+    @property
+    def approval_ids(self) -> list[str]:
+        return [a.approval_id for a in self.approvals]
 
     @property
     def completed(self) -> bool:

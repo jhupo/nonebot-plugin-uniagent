@@ -109,28 +109,27 @@ async def test_mounted_router_pin_rbac_and_sticky_isolation() -> None:
     ctx_bob = await uniagent.resolve_turn_context(bot, ev_bob)
     ctx_alice = await uniagent.resolve_turn_context(bot, ev_alice)
 
-    kb_agent = Agent[TurnContext](
-        name="kb_specialist", instructions="KB.", model=_ScriptedModel([])
-    )
-    ops_agent = Agent[TurnContext](
-        name="ops_specialist", instructions="Ops.", model=_ScriptedModel([])
-    )
-    uniagent.mount_agent(
-        kb_agent,
+    kb_agent = uniagent.agent(
+        Agent[TurnContext](
+            name="kb_specialist",
+            handoff_description="Search company docs",
+            instructions="KB.",
+            model=_ScriptedModel([]),
+        ),
         key="kb",
         mode="tool",
         perm_node="test.kb.read",
-        description="Search company docs",
         replace=True,
     )
-    uniagent.mount_agent(
-        ops_agent,
-        key="ops",
-        mode="handoff",
-        perm_node="test.ops.use",
-        description="Run live server operations",
-        replace=True,
-    )
+
+    @uniagent.agent(key="ops", mode="handoff", perm_node="test.ops.use", replace=True)
+    def ops_agent() -> Agent[TurnContext]:
+        """Run live server operations"""
+        return Agent[TurnContext](
+            name="ops_specialist", instructions="Ops.", model=_ScriptedModel([])
+        )
+
+    assert kb_agent.name == "kb_specialist" and ops_agent.name == "ops_specialist"
     try:
         # 1. Dynamic RBAC filtering: bob only sees kb tool; alice sees kb tool + ops handoff.
         bob_target, bob_key = await uniagent.resolve_agent(ctx_bob)
@@ -407,12 +406,16 @@ async def test_progressive_skills_sandbox_capability_and_unified_bindings(tmp_pa
     ctx_bob = await uniagent.resolve_turn_context(bot, ev_bob)
     ctx_alice = await uniagent.resolve_turn_context(bot, ev_alice)
 
-    # 1. Auto-registered default permission node uniagent.agent.<key> + --deny override.
-    auto_agent = Agent[TurnContext](name="auto_biz", instructions="Biz.", model=_ScriptedModel([]))
-    mounted_auto = uniagent.mount_agent(
-        auto_agent, key="autobiz", description="Auto perm biz", replace=True
-    )
+    # 1. Auto-registered default permission node uniagent.agent.<key> via bare @uniagent.agent!
+    @uniagent.agent(key="autobiz", replace=True)
+    def auto_agent() -> Agent[TurnContext]:
+        """Auto perm biz"""
+        return Agent[TurnContext](name="auto_biz", instructions="Biz.", model=_ScriptedModel([]))
+
+    mounted_auto = uniagent.agent_router.get("autobiz")
+    assert auto_agent.name == "auto_biz" and mounted_auto is not None
     assert mounted_auto.perm_node == "uniagent.agent.autobiz"
+    assert mounted_auto.description == "Auto perm biz"
     assert get_node("uniagent.agent.autobiz") is not None
     await grant_subject("user:Ding:bob_b", "uniagent.agent.autobiz", effect="deny")
     assert await uniagent.check_turn_perm(ctx_bob, "uniagent.agent.autobiz") is False
@@ -431,27 +434,64 @@ async def test_progressive_skills_sandbox_capability_and_unified_bindings(tmp_pa
     async def restart_pod(pod: str) -> str:
         return f"restarted:{pod}"
 
-    uniagent.register_tool(restart_pod)
+    @function_tool
+    async def check_cluster() -> str:
+        """Inspect Kubernetes cluster health."""
+        return "cluster:ok"
+
     uniagent.plugin_config.uniagent_skills_dirs = [str(tmp_path)]
     uniagent.skill_catalog.reload()
 
-    ops_sbx = SandboxAgent(name="ops_sandbox", instructions="Sandbox ops.")
-    hr_agent = Agent[TurnContext](name="hr_bot", instructions="HR.", model=_ScriptedModel([]))
-    uniagent.mount_agent(
-        ops_sbx, key="ops_sbx", description="Ops sandbox", perm_node="test.bind.ops", replace=True
+    ops_sbx = uniagent.agent(
+        SandboxAgent(
+            name="ops_sandbox",
+            handoff_description="Ops sandbox",
+            instructions="Sandbox ops.",
+            tools=[check_cluster],
+        ),
+        key="ops_sbx",
+        perm_node="test.bind.ops",
+        replace=True,
     )
-    uniagent.mount_agent(hr_agent, key="hr_bot", description="HR bot", replace=True)
+    hr_model = _ScriptedModel([_text_resp("hr ok"), _text_resp("hr bob")])
+    hr_agent = uniagent.agent(
+        Agent[TurnContext](
+            name="hr_bot", handoff_description="HR bot", instructions="HR.", model=hr_model
+        ),
+        key="hr_bot",
+        replace=True,
+    )
 
     try:
-        # 3. Bind tool + skill ONLY to ops_sbx with perm_node=test.bind.ops.
-        add_tool = await uniagent.dispatch_agent(
+        # 2b. Zero prior runs: `list_tools` / `list_skills` / `list_mcps` return native SDK objects!
+        from agents import FunctionTool
+        from agents.sandbox.capabilities.skills import SkillMetadata
+
+        sdk_tools = await uniagent.list_tools(ctx_alice)
+        matched = [tl for tl in sdk_tools if "kubernetes" in getattr(tl, "description", "").lower()]
+        assert len(matched) == 1
+        assert isinstance(matched[0], FunctionTool)
+        assert matched[0].name == "check_cluster"
+
+        sdk_skills = await uniagent.list_skills(ctx_alice, include_disabled=True)
+        assert len(sdk_skills) == 1 and isinstance(sdk_skills[0], SkillMetadata)
+        assert sdk_skills[0].name == "k8s-ops"
+        assert await uniagent.list_mcps(ctx_alice, agent_key="ops_sbx") == []
+
+        cold_tools = await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent tool list"), bot, ev_super
+        )
+        assert "check_cluster" in cold_tools
+
+        # 3. Bind mcp + skill ONLY to ops_sbx with perm_node=test.bind.ops.
+        add_mcp = await uniagent.dispatch_agent(
             uniagent.agent_alc.parse(
-                "/agent bind add tool restart_pod --agent ops_sbx --perm test.bind.ops"
+                "/agent bind add mcp ops_mcp --agent ops_sbx --perm test.bind.ops"
             ),
             bot,
             ev_super,
         )
-        assert "restart_pod" in add_tool and "ops_sbx" in add_tool
+        assert "ops_mcp" in add_mcp and "ops_sbx" in add_mcp
 
         add_skill = await uniagent.dispatch_agent(
             uniagent.agent_alc.parse(
@@ -462,14 +502,34 @@ async def test_progressive_skills_sandbox_capability_and_unified_bindings(tmp_pa
         )
         assert "k8s-ops" in add_skill and "ops_sbx" in add_skill
 
+        # Live per-agent inspection via SDK `prepared.get_all_tools()` + `Skills` capability:
+        # Alice sees check_cluster + k8s-ops; unauthorized Bob sees check_cluster but NOT k8s-ops!
+        inspect_alice = await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent tool list --agent ops_sbx"), bot, ev_alice
+        )
+        assert "check_cluster" in inspect_alice and "k8s-ops" in inspect_alice
+        inspect_bob = await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent tool list --agent ops_sbx"), bot, ev_bob
+        )
+        assert "check_cluster" in inspect_bob and "k8s-ops" not in inspect_bob
+
         list_out = await uniagent.dispatch_agent(
             uniagent.agent_alc.parse("/agent bind list --agent ops_sbx"), bot, ev_super
         )
-        assert "restart_pod" in list_out and "k8s-ops" in list_out
+        assert "ops_mcp" in list_out and "k8s-ops" in list_out
 
-        # 4. SandboxAgent gets native SDK Skills(lazy_from=ScopedLazySkillSource) + pooled tool!
-        prep_alice = await prepare_agent(ops_sbx, context=ctx_alice)
+        # Dynamic tool perm applies cleanly to DI-injected extra_tools without mutating base agent!
+        perm_out = await uniagent.dispatch_agent(
+            uniagent.agent_alc.parse("/agent tool perm restart_pod test.bind.ops"),
+            bot,
+            ev_super,
+        )
+        assert "test.bind.ops" in perm_out
+
+        # 4. SandboxAgent gets native SDK Skills(lazy_from=ScopedLazySkillSource) + DI extra_tools!
+        prep_alice = await prepare_agent(ops_sbx, context=ctx_alice, extra_tools=[restart_pod])
         assert "restart_pod" in [t.name for t in prep_alice.tools]
+        assert [t.name for t in ops_sbx.tools] == ["check_cluster"]  # Base agent untouched.
         skill_caps = [c for c in prep_alice.capabilities if isinstance(c, Skills)]
         assert len(skill_caps) == 1
         lazy_src = skill_caps[0].lazy_from
@@ -481,14 +541,24 @@ async def test_progressive_skills_sandbox_capability_and_unified_bindings(tmp_pa
                 skill_name="unauthorized-skill", session=None, skills_path=".agents"  # type: ignore[arg-type]
             )
 
-        # Unauthorized Bob gets neither restart_pod nor k8s-ops on ops_sbx.
-        prep_bob = await prepare_agent(ops_sbx, context=ctx_bob)
+        # Unauthorized Bob gets neither restart_pod (blocked by tool perm) nor k8s-ops on ops_sbx.
+        prep_bob = await prepare_agent(ops_sbx, context=ctx_bob, extra_tools=[restart_pod])
         assert "restart_pod" not in [t.name for t in prep_bob.tools]
         assert not [c for c in prep_bob.capabilities if isinstance(c, Skills)]
 
-        # Unrelated hr_bot does NOT leak ops_sbx's targeted skill or tool!
+        # End-to-end run() passes DI extra_tools to authorized caller and blocks unauthorized one.
+        await uniagent.run(
+            hr_agent, "reboot", context=ctx_alice, extra_tools=[restart_pod], use_session=False
+        )
+        assert hr_model.last_tool_names == ["restart_pod"]
+        await uniagent.run(
+            hr_agent, "reboot", context=ctx_bob, extra_tools=[restart_pod], use_session=False
+        )
+        assert hr_model.last_tool_names == []
+        assert not hr_agent.tools
+
+        # Unrelated hr_bot does NOT leak ops_sbx's targeted skill!
         prep_hr = await prepare_agent(hr_agent, context=ctx_alice)
-        assert "restart_pod" not in [t.name for t in prep_hr.tools]
         assert "read_skill" not in [t.name for t in prep_hr.tools]
 
         # 5. Regular Agent read_skill tool reads authorized SKILL.md and blocks traversal!
@@ -523,7 +593,7 @@ async def test_progressive_skills_sandbox_capability_and_unified_bindings(tmp_pa
         assert "forbidden" in str(bad_txt).lower()
 
         rm_out = await uniagent.dispatch_agent(
-            uniagent.agent_alc.parse("/agent bind remove tool restart_pod --agent ops_sbx"),
+            uniagent.agent_alc.parse("/agent bind remove mcp ops_mcp --agent ops_sbx"),
             bot,
             ev_super,
         )
@@ -532,6 +602,5 @@ async def test_progressive_skills_sandbox_capability_and_unified_bindings(tmp_pa
         uniagent.unmount_agent("autobiz")
         uniagent.unmount_agent("ops_sbx")
         uniagent.unmount_agent("hr_bot")
-        uniagent.unregister_tool("restart_pod")
         uniagent.plugin_config.uniagent_skills_dirs = []
         uniagent.skill_catalog.reload()

@@ -43,6 +43,7 @@ async def _execute_single_run(
     *,
     output_type: type[Any] | None = None,
     mcp_servers: Sequence[str] | None = None,
+    extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
     run_kwargs: dict[str, Any],
 ) -> TurnOutcome[Any]:
@@ -52,6 +53,7 @@ async def _execute_single_run(
         context=ctx,
         output_type=output_type,
         mcp_server_names=mcp_servers,
+        extra_tools=extra_tools,
         is_resumed=is_resumed,
     )
     kwargs = await assemble_run_kwargs(prepared, ctx, run_kwargs, is_resumed=is_resumed)
@@ -66,17 +68,24 @@ async def _run_with_coalesce(
     agent: AgentBase[Any],
     input_data: Any,
     ctx: TurnContext,
-    batch_executor: Callable[[AgentBase[Any], Any, TurnContext], Awaitable[TurnOutcome[Any]]],
+    batch_executor: Callable[
+        [AgentBase[Any], Any, TurnContext, tuple[Any, ...]],
+        Awaitable[TurnOutcome[Any]],
+    ],
     *,
+    extra_tools: Sequence[Any] | None = None,
     on_batch_error: Callable[[TurnContext, Exception], Awaitable[None]] | None = None,
 ) -> TurnOutcome[Any]:
     """Shared concurrency, debounce, and leader-drain loop for run() and reply()."""
     is_resumed = isinstance(input_data, RunState)
     mode = plugin_config.uniagent_concurrency
+    cur_tools = tuple(extra_tools or ())
 
     if mode == "coalesce" and not is_resumed and plugin_config.uniagent_debounce_ms > 0:
-        should_run, agent, input_data, ctx = await concurrency_controller.debounce_or_merge(
-            ctx.session_key, agent, input_data, ctx
+        should_run, agent, input_data, ctx, cur_tools = (
+            await concurrency_controller.debounce_or_merge(
+                ctx.session_key, agent, input_data, ctx, extra_tools=cur_tools
+            )
         )
         if not should_run:
             return TurnOutcome(status="merged")
@@ -85,7 +94,7 @@ async def _run_with_coalesce(
         if not acquired:
             if mode == "coalesce" and not is_resumed:
                 buffered = concurrency_controller.enqueue_pending(
-                    ctx.session_key, agent, input_data, ctx
+                    ctx.session_key, agent, input_data, ctx, extra_tools=cur_tools
                 )
                 return TurnOutcome(status="merged" if buffered else "busy")
             return TurnOutcome(status="busy")
@@ -96,7 +105,7 @@ async def _run_with_coalesce(
 
         while True:
             try:
-                last_outcome = await batch_executor(cur_agent, cur_input, cur_ctx)
+                last_outcome = await batch_executor(cur_agent, cur_input, cur_ctx, cur_tools)
             except Exception as exc:
                 logger.warning(f"[uniagent] batch error for '{cur_ctx.session_key}': {exc}")
                 if on_batch_error is not None:
@@ -108,7 +117,7 @@ async def _run_with_coalesce(
             nxt = concurrency_controller.drain_next_batch(ctx.session_key)
             if nxt is None:
                 break
-            cur_agent, cur_input, cur_ctx = nxt
+            cur_agent, cur_input, cur_ctx, cur_tools = nxt
 
         if last_outcome is None and first_error is not None:
             raise first_error
@@ -124,6 +133,7 @@ async def run(
     context: TurnContext | None = None,
     session_key: str | None = None,
     mcp_servers: Sequence[str] | None = None,
+    extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
     **run_kwargs: Any,
 ) -> TurnOutcome[TOutput]: ...
@@ -138,6 +148,7 @@ async def run(
     context: TurnContext | None = None,
     session_key: str | None = None,
     mcp_servers: Sequence[str] | None = None,
+    extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
     **run_kwargs: Any,
 ) -> TurnOutcome[Any]: ...
@@ -151,6 +162,7 @@ async def run(
     context: TurnContext | None = None,
     session_key: str | None = None,
     mcp_servers: Sequence[str] | None = None,
+    extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
     **run_kwargs: Any,
 ) -> TurnOutcome[Any]:
@@ -160,15 +172,17 @@ async def run(
         agent,
         input_data,
         ctx,
-        lambda a, inp, c: _execute_single_run(
+        lambda a, inp, c, tools: _execute_single_run(
             a,
             inp,
             c,
             output_type=output_type,
             mcp_servers=mcp_servers,
+            extra_tools=tools,
             resumable_key=resumable_key,
             run_kwargs=run_kwargs,
         ),
+        extra_tools=extra_tools,
     )
 
 
@@ -180,6 +194,7 @@ def stream(
     context: TurnContext | None = None,
     session_key: str | None = None,
     mcp_servers: Sequence[str] | None = None,
+    extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
     formatter: OutputFormatter | None = None,
     **run_kwargs: Any,
@@ -204,6 +219,7 @@ def stream(
                 context=ctx,
                 output_type=output_type,
                 mcp_server_names=mcp_servers,
+                extra_tools=extra_tools,
                 is_resumed=is_resumed,
             )
             kwargs = await assemble_run_kwargs(prepared, ctx, run_kwargs, is_resumed=is_resumed)
@@ -246,6 +262,7 @@ async def _execute_streamed_once(
     is_structured: bool,
     output_type: type[Any] | None = None,
     mcp_servers: Sequence[str] | None = None,
+    extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
     formatter: OutputFormatter | None = None,
     run_kwargs: dict[str, Any],
@@ -256,6 +273,7 @@ async def _execute_streamed_once(
         context=ctx,
         output_type=output_type,
         mcp_server_names=mcp_servers,
+        extra_tools=extra_tools,
         is_resumed=is_resumed,
     )
     kwargs = await assemble_run_kwargs(prepared, ctx, run_kwargs, is_resumed=is_resumed)
@@ -296,6 +314,7 @@ async def reply(
     send_artifacts: bool = True,
     output_type: type[Any] | None = None,
     mcp_servers: Sequence[str] | None = None,
+    extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
     **run_kwargs: Any,
 ) -> TurnOutcome[Any]:
@@ -306,6 +325,7 @@ async def reply(
         batch_agent: AgentBase[Any],
         batch_input: Any,
         batch_ctx: TurnContext,
+        batch_tools: tuple[Any, ...],
     ) -> TurnOutcome[Any]:
         batch_renderer = renderer or renderer_registry.resolve(batch_ctx)
         is_structured = (
@@ -318,6 +338,7 @@ async def reply(
                 batch_ctx,
                 output_type=output_type,
                 mcp_servers=mcp_servers,
+                extra_tools=batch_tools,
                 resumable_key=resumable_key,
                 run_kwargs=run_kwargs,
             )
@@ -330,6 +351,7 @@ async def reply(
                 is_structured=is_structured,
                 output_type=output_type,
                 mcp_servers=mcp_servers,
+                extra_tools=batch_tools,
                 resumable_key=resumable_key,
                 formatter=formatter,
                 run_kwargs=run_kwargs,
@@ -346,6 +368,7 @@ async def reply(
         input_data,
         context,
         _exec_and_render,
+        extra_tools=extra_tools,
         on_batch_error=_on_err,
     )
     if outcome.status == "busy":

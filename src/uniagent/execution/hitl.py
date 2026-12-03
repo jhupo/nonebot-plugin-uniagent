@@ -23,7 +23,6 @@ from ..runtime import agent_router
 from ..types import ApprovalSummary
 
 OutputFormatter = Callable[[Any], Any]
-ResumableFactory = AgentBase[Any] | Callable[[], AgentBase[Any]]
 
 
 def _parse_args(raw: str | None) -> dict[str, Any]:
@@ -49,37 +48,19 @@ class ApprovalService:
 
     def __init__(self) -> None:
         self._memory_cache: dict[str, tuple[AgentBase[Any], OutputFormatter | None]] = {}
-        self._resumable_bindings: dict[str, tuple[ResumableFactory, OutputFormatter | None]] = {}
-
-    def bind_resumable(
-        self,
-        key: str,
-        agent: ResumableFactory,
-        *,
-        formatter: OutputFormatter | None = None,
-    ) -> None:
-        """Explicitly bind a key to an Agent or factory for cross-restart HITL resumption."""
-        clean = key.strip()
-        if not clean:
-            raise ValueError("resumable key must be non-empty.")
-        self._resumable_bindings[clean] = (agent, formatter)
 
     def _resolve_agent(
         self,
         approval_id: str,
         resumable_key: str,
+        agent_name: str = "",
     ) -> tuple[AgentBase[Any], OutputFormatter | None]:
         if approval_id in self._memory_cache:
             return self._memory_cache[approval_id]
-        if resumable_key and resumable_key in self._resumable_bindings:
-            target, fmt = self._resumable_bindings[resumable_key]
-            agent = target() if callable(target) else target
-            return agent, fmt
-        if resumable_key.startswith("mounted:"):
-            resolved = agent_router.resolve_resumable(resumable_key)
-            if resolved is not None:
-                return resolved, None
-        raise ResumableAgentMissingError(approval_id, resumable_key or "<unbound>")
+        resolved = agent_router.resolve_resumable_entry(resumable_key, agent_name=agent_name)
+        if resolved is not None:
+            return resolved
+        raise ResumableAgentMissingError(approval_id, resumable_key or agent_name or "<unbound>")
 
     async def create_approvals(
         self,
@@ -124,13 +105,14 @@ class ApprovalService:
 
         summaries: list[ApprovalSummary] = []
 
+        effective_rkey = resumable_key or agent_router.resumable_key_for(agent)
         async with get_session() as sess:
             sess.add(
                 ApprovalRecord(
                     approval_id=approval_id,
                     session_key=context.session_key,
                     agent_name=agent.name,
-                    resumable_key=resumable_key,
+                    resumable_key=effective_rkey,
                     requester_id=requester,
                     item_kind=kind,
                     tool_name=tool_name,
@@ -226,6 +208,7 @@ class ApprovalService:
 
             state_json = row.run_state_json
             resumable_key = row.resumable_key
+            agent_name = row.agent_name
             summary = ApprovalSummary(
                 approval_id=row.approval_id,
                 session_key=row.session_key,
@@ -248,7 +231,7 @@ class ApprovalService:
             if not res.rowcount:
                 raise ApprovalAlreadyResolvedError(approval_id, target_status)
 
-        agent, formatter = self._resolve_agent(approval_id, resumable_key)
+        agent, formatter = self._resolve_agent(approval_id, resumable_key, agent_name)
         self._memory_cache.pop(approval_id, None)
 
         state = await RunState.from_string(
@@ -266,13 +249,3 @@ class ApprovalService:
 
 
 approval_service = ApprovalService()
-
-
-def bind_resumable(
-    key: str,
-    agent: ResumableFactory,
-    *,
-    formatter: OutputFormatter | None = None,
-) -> None:
-    """Bind an Agent or factory to `key` for cross-restart HITL approval resumption."""
-    approval_service.bind_resumable(key, agent, formatter=formatter)

@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar, overload
 
 from nonebot import logger
 from pydantic import BaseModel
@@ -135,7 +135,24 @@ class RendererRegistry:
 
 renderer_registry = RendererRegistry()
 
+TRenderer = TypeVar("TRenderer", bound=RendererFactory)
 
-def register_renderer(adapter_name: str, factory: RendererFactory) -> None:
-    """Register a custom StreamRenderer factory for a NoneBot2 adapter name."""
-    renderer_registry.register(adapter_name, factory)
+
+@overload
+def renderer(adapter_name: str, factory: TRenderer) -> TRenderer: ...
+
+
+@overload
+def renderer(adapter_name: str, factory: None = None) -> Callable[[TRenderer], TRenderer]: ...
+
+
+def renderer(adapter_name: str, factory: TRenderer | None = None) -> Any:
+    """Register a StreamRenderer for an adapter (decorator `@uniagent.renderer(name)` or call)."""
+
+    def _register(target: TRenderer) -> TRenderer:
+        renderer_registry.register(adapter_name, target)
+        return target
+
+    if factory is not None:
+        return _register(factory)
+    return _register

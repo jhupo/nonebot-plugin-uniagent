@@ -64,6 +64,7 @@
         "disable": "Disable a tool for this session or globally",
         "approval": "Set dynamic approval policy (on|off|default) for a tool",
         "perm": "Bind or clear a uniperm permission node for a tool",
+        "arg_agent": "Inspect live effective tools, MCP servers, and skills for a mounted agent",
         "arg_global": "Apply policy globally instead of current session"
       },
       "route": {
@@ -76,9 +77,9 @@
         "arg_global": "Apply policy globally instead of current session"
       },
       "bind": {
-        "help": "Bind MCP servers, skills, or pooled tools to specific agents or sandboxes",
+        "help": "Bind MCP servers or skills to specific agents or sandboxes",
         "list": "List active resource bindings for this session",
-        "add": "Bind an MCP server, skill, or pooled tool to an agent",
+        "add": "Bind an MCP server or skill to an agent",
         "remove": "Remove a resource binding from an agent",
         "arg_agent": "Target agent key or '*' for all agents (default '*')",
         "arg_perm": "Optional uniperm node required to use this binding",
@@ -140,6 +141,7 @@
       "tool_empty": "No tools observed or configured yet.",
       "tool_header": "Tools for '{scope}' ({count}):",
       "tool_item": "- {name} | enabled={enabled} | approval={approval} | perm={perm}",
+      "tool_agent_summary": "Agent '{agent_key}' live capabilities (scope '{scope}'):\n- Active tools: {active_tools}\n- Declared tools: {declared_tools}\n- MCP servers: {mcp_servers}\n- Active skills: {skills}",
       "tool_updated": "Tool '{name}' updated for scope '{scope}' (enabled={enabled}, approval={approval}, perm={perm}).",
       "route_empty": "No business agents mounted yet.",
       "route_header": "Mounted agents for '{scope}' (pin={pin}, count={count}):",
@@ -174,7 +176,7 @@
       "approval_already_resolved": "Approval '{approval_id}' was already resolved ({status}).",
       "approval_expired": "Approval '{approval_id}' has expired.",
       "approval_scope_denied": "Approval '{approval_id}' belongs to another session (requires uniagent.admin).",
-      "resumable_agent_missing": "Agent '{key}' for approval '{approval_id}' is not bound for cross-restart resumption.",
+      "resumable_agent_missing": "Agent '{key}' for approval '{approval_id}' is not registered via @uniagent.agent for cross-restart resumption.",
       "file_too_large": "File size ({size} bytes) exceeds maximum allowed ({limit} bytes).",
       "stdio_mcp_forbidden": "Adding stdio MCP server '{name}' requires SUPERUSER permission.",
       "invalid_command_arg": "Invalid command argument: {detail}"

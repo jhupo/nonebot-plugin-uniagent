@@ -12,9 +12,13 @@ from agents import (
     set_tracing_export_api_key,
 )
 from agents.models.multi_provider import MultiProviderMap
+from nonebot_plugin_orm import get_session
+from sqlalchemy import delete, select
 
 from ..config import Config, ProviderProfile, plugin_config
 from ..context import TurnContext
+from ..models import ModelOverrideRecord, utcnow
+from ._store import GLOBAL_SCOPE, load_scoped_rows
 
 
 def configure_tracing(cfg: Config | None = None) -> None:
@@ -165,3 +169,61 @@ provider_registry = ProviderRegistry(plugin_config)
 def register_provider(prefix: str, provider: ModelProvider) -> None:
     """Register a custom SDK ModelProvider under `prefix` inside MultiProvider."""
     provider_registry.register(prefix, provider)
+
+
+async def set_model_override(scope_key: str, model_name: str) -> str:
+    """Set a runtime model override for `scope_key` (session_key or GLOBAL_SCOPE)."""
+    clean = model_name.strip()
+    async with get_session() as sess:
+        row = await sess.scalar(
+            select(ModelOverrideRecord).where(ModelOverrideRecord.scope_key == scope_key)
+        )
+        if row is None:
+            sess.add(
+                ModelOverrideRecord(
+                    scope_key=scope_key,
+                    model_name=clean,
+                    updated_at=utcnow(),
+                )
+            )
+        else:
+            row.model_name = clean
+            row.updated_at = utcnow()
+        await sess.commit()
+    return clean
+
+
+async def clear_model_override(scope_key: str) -> bool:
+    """Clear a runtime model override for `scope_key`."""
+    async with get_session() as sess:
+        res = await sess.execute(
+            delete(ModelOverrideRecord).where(ModelOverrideRecord.scope_key == scope_key)
+        )
+        await sess.commit()
+        return bool(res.rowcount)
+
+
+async def resolve_model(session_key: str) -> tuple[str | None, str]:
+    """Resolve effective model name and source ('session'|'global'|'config'|'default')."""
+    rows = await load_scoped_rows(ModelOverrideRecord, session_key)
+    by_scope = {row.scope_key: row.model_name for row in rows}
+    if session_key in by_scope:
+        return by_scope[session_key], "session"
+    if GLOBAL_SCOPE in by_scope:
+        return by_scope[GLOBAL_SCOPE], "global"
+    if plugin_config.uniagent_model:
+        return plugin_config.uniagent_model, "config"
+    return None, "default"
+
+
+async def list_model_overrides() -> list[tuple[str, str]]:
+    """List all persisted model overrides."""
+    async with get_session() as sess:
+        rows = list(
+            (
+                await sess.scalars(
+                    select(ModelOverrideRecord).order_by(ModelOverrideRecord.scope_key)
+                )
+            ).all()
+        )
+    return [(r.scope_key, r.model_name) for r in rows]

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from agents.mcp import (
@@ -12,7 +13,10 @@ from nonebot_plugin_orm import get_session
 from sqlalchemy import delete, select
 
 from ..config import Config, MCPServerProfile, plugin_config
+from ..context import TurnContext, check_turn_perm
 from ..models import MCPServerRecord, utcnow
+from ._store import ALL_AGENTS, load_binding_rows, overlay_bindings
+from .router import agent_router
 
 
 def _instantiate_mcp_server(name: str, profile: MCPServerProfile) -> MCPServer:
@@ -271,3 +275,55 @@ mcp_registry = ManagedMCPRegistry(plugin_config)
 def mcp_servers(*names: str) -> list[MCPServer]:
     """Synchronously return configured MCPServer instances (safe at plugin import time)."""
     return mcp_registry.get_servers(*names)
+
+
+async def resolve_mcps(agent_ids: Sequence[str], context: TurnContext) -> list[str]:
+    """Resolve all authorized dynamically bound MCP server names for this agent turn."""
+    norm_ids = [aid.strip().lower() for aid in agent_ids if aid.strip()]
+    rows = await load_binding_rows(
+        context.session_key, kind="mcp", targets=[ALL_AGENTS, *norm_ids]
+    )
+    eff = overlay_bindings(rows, context.session_key, norm_ids)
+    out: list[str] = []
+    for name, (enabled, perm) in sorted(eff.items()):
+        if enabled and await check_turn_perm(context, perm):
+            out.append(name)
+    return out
+
+
+async def list_mcps(
+    context: TurnContext | None = None,
+    *,
+    agent_key: str | None = None,
+) -> list[MCPServer]:
+    """Return native SDK MCPServer instances attached on agents and/or bound for `context`."""
+    servers: list[MCPServer] = []
+    seen_ids: set[int] = set()
+
+    def _add(srv: MCPServer) -> None:
+        sid = id(srv)
+        if sid not in seen_ids:
+            seen_ids.add(sid)
+            servers.append(srv)
+
+    if agent_key is not None:
+        mounted = agent_router.get(agent_key)
+        agents = [mounted.agent] if mounted is not None else []
+        ids = agent_router.agent_identifiers(mounted.agent) if mounted is not None else [agent_key]
+    else:
+        agents = agent_router.all_agents()
+        ids = []
+
+    for ag in agents:
+        for srv in getattr(ag, "mcp_servers", ()):
+            _add(srv)
+
+    if context is not None:
+        bound_names = await resolve_mcps(ids, context)
+        for srv in mcp_registry.get_active_servers(*bound_names):
+            _add(srv)
+    elif agent_key is None:
+        for srv in mcp_registry.get_active_servers():
+            _add(srv)
+
+    return servers

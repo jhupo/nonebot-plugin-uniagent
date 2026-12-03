@@ -8,7 +8,7 @@ from ..context import resolve_turn_context
 from ..exceptions import InvalidCommandArgError
 from ..execution import concurrency_controller
 from ..i18n import t
-from ..runtime import binding_service, policy_manager, sandbox_store, session_manager
+from ..runtime import resolve_model, resolve_skills, sandbox_store, session_manager
 from .definition import PERM_AGENT_ADMIN, PERM_AGENT_CLEAR, agent_cmd
 from .helpers import run_agent_command
 
@@ -35,8 +35,8 @@ async def exec_session_info(bot: Bot, event: Event) -> str:
     ctx = await resolve_turn_context(bot, event)
     msg_count = await session_manager.count_items(ctx.session_key)
     busy = concurrency_controller.is_busy(ctx.session_key)
-    model_name, model_source = await policy_manager.resolve_model(ctx.session_key)
-    resolved = await binding_service.resolve_for_turn((), ctx)
+    model_name, model_source = await resolve_model(ctx.session_key)
+    active_skills = await resolve_skills((), ctx)
     return t(
         "reply.session_info",
         session_key=ctx.session_key,
@@ -46,7 +46,7 @@ async def exec_session_info(bot: Bot, event: Event) -> str:
         busy=busy,
         model=model_name or "(sdk-default)",
         model_source=model_source,
-        skills_count=len(resolved.skills),
+        skills_count=len(active_skills),
     )
 
 

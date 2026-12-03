@@ -9,23 +9,25 @@ from ..exceptions import InvalidCommandArgError
 from ..execution import approval_service, concurrency_controller
 from ..i18n import t
 from ..runtime import (
-    GLOBAL_SCOPE,
+    clear_model_override,
+    list_model_overrides,
     mcp_registry,
-    policy_manager,
     provider_registry,
+    resolve_model,
     sandbox_store,
+    set_model_override,
     skill_catalog,
 )
 from .definition import PERM_AGENT_ADMIN, agent_cmd
-from .helpers import run_agent_command
+from .helpers import resolve_cmd_scope, run_agent_command
 
 
 async def exec_status(bot: Bot, event: Event) -> str:
     ctx = await resolve_turn_context(bot, event)
-    model_name, model_source = await policy_manager.resolve_model(ctx.session_key)
+    model_name, model_source = await resolve_model(ctx.session_key)
     mcp_rows = await mcp_registry.status_rows()
     mcp_active = sum(1 for _, _, _, status in mcp_rows if status == "active")
-    skills = skill_catalog.list_specs()
+    skills = skill_catalog.list_all()
     pending = await approval_service.list_pending(None)
     sandboxes = await sandbox_store.list_states()
     return t(
@@ -46,9 +48,9 @@ async def exec_status(bot: Bot, event: Event) -> str:
 
 async def exec_model_list(bot: Bot, event: Event) -> str:
     ctx = await resolve_turn_context(bot, event)
-    model_name, source = await policy_manager.resolve_model(ctx.session_key)
+    model_name, source = await resolve_model(ctx.session_key)
     prefixes = provider_registry.list_provider_prefixes()
-    overrides = await policy_manager.list_model_overrides()
+    overrides = await list_model_overrides()
     override_lines = (
         "\n".join(t("reply.model_override_item", scope=sc, model=m) for sc, m in overrides)
         if overrides
@@ -68,22 +70,14 @@ async def exec_model_set(arp: Arparma, bot: Bot, event: Event) -> str:
     model_name = str(arp.query("model.set.model")).strip()
     if not model_name:
         raise InvalidCommandArgError("Model name must be non-empty.")
-    if bool(arp.query("model.set.is_global.value", False)):
-        scope = GLOBAL_SCOPE
-    else:
-        ctx = await resolve_turn_context(bot, event)
-        scope = ctx.session_key
-    saved = await policy_manager.set_model_override(scope, model_name)
+    scope = await resolve_cmd_scope(arp, "model.set", bot, event)
+    saved = await set_model_override(scope, model_name)
     return t("reply.model_updated", scope=scope, model=saved)
 
 
 async def exec_model_reset(arp: Arparma, bot: Bot, event: Event) -> str:
-    if bool(arp.query("model.reset.is_global.value", False)):
-        scope = GLOBAL_SCOPE
-    else:
-        ctx = await resolve_turn_context(bot, event)
-        scope = ctx.session_key
-    cleared = await policy_manager.clear_model_override(scope)
+    scope = await resolve_cmd_scope(arp, "model.reset", bot, event)
+    cleared = await clear_model_override(scope)
     key = "reply.model_reset" if cleared else "reply.model_reset_none"
     return t(key, scope=scope)
 

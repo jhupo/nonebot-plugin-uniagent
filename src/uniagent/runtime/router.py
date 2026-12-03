@@ -1,6 +1,10 @@
+import contextlib
+import inspect
 import re
+import weakref
 from collections import OrderedDict
-from typing import Any, Literal
+from collections.abc import Callable
+from typing import Any, Literal, TypeVar, overload
 
 from agents import Agent, AgentBase
 from nonebot_plugin_orm import get_session
@@ -10,7 +14,7 @@ from uniperm import get_node, register_node
 from ..config import Config, plugin_config
 from ..context import TurnContext, check_turn_perm
 from ..models import AgentPolicyRecord, SceneRouteRecord, utcnow
-from .policies import GLOBAL_SCOPE, load_scoped_rows
+from ._store import GLOBAL_SCOPE, load_scoped_rows
 from .strategies import (
     DEFAULT_ROUTER_INSTRUCTIONS,
     MountedAgent,
@@ -34,6 +38,7 @@ class AgentRouterRegistry:
         self._cfg = cfg
         self._mounted: dict[str, MountedAgent] = {}
         self._name_to_key: dict[str, str] = {}
+        self._seen_agents: weakref.WeakSet[AgentBase[Any]] = weakref.WeakSet()
         self._sticky: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._default_strategy = SDKRouterStrategy()
         self._strategy: RoutingStrategy = self._default_strategy
@@ -47,6 +52,8 @@ class AgentRouterRegistry:
         mode: Literal["handoff", "tool"] = "handoff",
         perm_node: str | None = None,
         handoff_input_type: type[Any] | None = None,
+        routable: bool = True,
+        formatter: Callable[[Any], Any] | None = None,
         replace: bool = False,
     ) -> MountedAgent:
         clean = key.strip().lower()
@@ -57,8 +64,10 @@ class AgentRouterRegistry:
         if clean in self._mounted and not replace:
             raise ValueError(f"Agent key '{clean}' is already mounted (pass replace=True).")
 
-        resolved_perm = perm_node.strip() if perm_node else f"uniagent.agent.{clean}"
-        if get_node(resolved_perm) is None:
+        resolved_perm: str | None = (
+            perm_node.strip() if perm_node else (f"uniagent.agent.{clean}" if routable else None)
+        )
+        if resolved_perm and get_node(resolved_perm) is None:
             register_node(
                 resolved_perm,
                 description=f"Access mounted agent '{clean}'",
@@ -72,6 +81,8 @@ class AgentRouterRegistry:
             mode=mode,
             perm_node=resolved_perm,
             handoff_input_type=handoff_input_type,
+            routable=routable,
+            formatter=formatter,
         )
         self._mounted[clean] = entry
         self._name_to_key[agent.name] = clean
@@ -91,6 +102,27 @@ class AgentRouterRegistry:
     def list_mounted(self) -> list[MountedAgent]:
         return [self._mounted[k] for k in sorted(self._mounted)]
 
+    def track_agent(self, agent: AgentBase[Any]) -> None:
+        """Weakly track an ad-hoc (unmounted) AgentBase so commands can introspect it via SDK."""
+        with contextlib.suppress(TypeError):
+            self._seen_agents.add(agent)
+
+    def all_agents(self) -> list[AgentBase[Any]]:
+        """Return deduplicated live AgentBase instances (mounted + weakly tracked ad-hoc)."""
+        seen_ids: set[int] = set()
+        out: list[AgentBase[Any]] = []
+        for entry in self.list_mounted():
+            aid = id(entry.agent)
+            if aid not in seen_ids:
+                seen_ids.add(aid)
+                out.append(entry.agent)
+        for agent in list(self._seen_agents):
+            aid = id(agent)
+            if aid not in seen_ids:
+                seen_ids.add(aid)
+                out.append(agent)
+        return out
+
     def agent_identifiers(self, agent: AgentBase[Any]) -> list[str]:
         """Return matching identifiers (mounted key + agent.name) for resource binding lookup."""
         ids: list[str] = []
@@ -105,23 +137,50 @@ class AgentRouterRegistry:
     def set_strategy(self, strategy: RoutingStrategy | None) -> None:
         self._strategy = strategy if strategy is not None else self._default_strategy
 
-    def resolve_resumable(self, resumable_key: str) -> AgentBase[Any] | None:
-        if not resumable_key.startswith("mounted:"):
-            return None
-        target = resumable_key.removeprefix("mounted:")
+    def resumable_key_for(self, agent: AgentBase[Any]) -> str:
+        """Return 'mounted:<key>' when `agent` is registered via @uniagent.agent."""
+        mapped = self._name_to_key.get(agent.name)
+        return f"mounted:{mapped}" if mapped else ""
+
+    def resolve_resumable_entry(
+        self,
+        resumable_key: str,
+        agent_name: str = "",
+    ) -> tuple[AgentBase[Any], Callable[[Any], Any] | None] | None:
+        """Resolve an Agent and optional formatter for cross-restart HITL resumption."""
+        target = (
+            resumable_key.removeprefix("mounted:") if resumable_key.startswith("mounted:") else ""
+        )
         if target == "__router__":
-            return self._default_strategy.compose(
-                self.list_mounted(),
-                instructions=DEFAULT_ROUTER_INSTRUCTIONS,
-                model=self._cfg.uniagent_router_model,
+            return (
+                self._default_strategy.compose(
+                    [e for e in self.list_mounted() if e.routable],
+                    instructions=DEFAULT_ROUTER_INSTRUCTIONS,
+                    model=self._cfg.uniagent_router_model,
+                ),
+                None,
             )
         if target == "__default__":
-            return Agent[TurnContext](
-                name="uniagent_default",
-                instructions=DEFAULT_ROUTER_INSTRUCTIONS,
+            return (
+                Agent[TurnContext](
+                    name="uniagent_default",
+                    instructions=DEFAULT_ROUTER_INSTRUCTIONS,
+                ),
+                None,
             )
-        entry = self._mounted.get(target)
-        return entry.agent if entry is not None else None
+        if target:
+            entry = self._mounted.get(target)
+            if entry is not None:
+                return entry.agent, entry.formatter
+        if resumable_key and resumable_key in self._mounted:
+            entry = self._mounted[resumable_key]
+            return entry.agent, entry.formatter
+        if agent_name:
+            mapped = self._name_to_key.get(agent_name)
+            if mapped and mapped in self._mounted:
+                entry = self._mounted[mapped]
+                return entry.agent, entry.formatter
+        return None
 
     def record_last_agent(self, ctx: TurnContext, agent_name: str | None) -> None:
         if not agent_name:
@@ -235,6 +294,8 @@ class AgentRouterRegistry:
 
         candidates: list[MountedAgent] = []
         for entry in self.list_mounted():
+            if not entry.routable:
+                continue
             if not flags.get(entry.key, True):
                 continue
             if not await check_turn_perm(ctx, entry.perm_node):
@@ -252,27 +313,116 @@ class AgentRouterRegistry:
 
 agent_router = AgentRouterRegistry(plugin_config)
 
+TAgent = TypeVar("TAgent", bound=AgentBase[Any])
 
-def mount_agent(
-    agent: AgentBase[Any],
+
+def _derive_key(raw: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9_-]+", "_", raw.strip().lower()).strip("_-")
+    if not cleaned:
+        raise ValueError(f"Cannot derive a valid agent key from '{raw}'. Pass key=... explicitly.")
+    return cleaned[:64]
+
+
+@overload
+def agent(
+    target: TAgent,
     *,
-    key: str,
-    description: str,
+    key: str | None = None,
+    description: str | None = None,
     mode: Literal["handoff", "tool"] = "handoff",
     perm_node: str | None = None,
     handoff_input_type: type[Any] | None = None,
+    routable: bool = True,
+    formatter: Callable[[Any], Any] | None = None,
     replace: bool = False,
-) -> MountedAgent:
-    """Mount a business plugin Agent into the unified plug-and-play router."""
-    return agent_router.mount(
-        agent,
-        key=key,
-        description=description,
-        mode=mode,
-        perm_node=perm_node,
-        handoff_input_type=handoff_input_type,
-        replace=replace,
-    )
+) -> TAgent: ...
+
+
+@overload
+def agent(
+    target: Callable[[], TAgent],
+    *,
+    key: str | None = None,
+    description: str | None = None,
+    mode: Literal["handoff", "tool"] = "handoff",
+    perm_node: str | None = None,
+    handoff_input_type: type[Any] | None = None,
+    routable: bool = True,
+    formatter: Callable[[Any], Any] | None = None,
+    replace: bool = False,
+) -> TAgent: ...
+
+
+@overload
+def agent(
+    target: None = None,
+    *,
+    key: str | None = None,
+    description: str | None = None,
+    mode: Literal["handoff", "tool"] = "handoff",
+    perm_node: str | None = None,
+    handoff_input_type: type[Any] | None = None,
+    routable: bool = True,
+    formatter: Callable[[Any], Any] | None = None,
+    replace: bool = False,
+) -> Callable[[TAgent | Callable[[], TAgent]], TAgent]: ...
+
+
+def agent(
+    target: TAgent | Callable[[], TAgent] | None = None,
+    *,
+    key: str | None = None,
+    description: str | None = None,
+    mode: Literal["handoff", "tool"] = "handoff",
+    perm_node: str | None = None,
+    handoff_input_type: type[Any] | None = None,
+    routable: bool = True,
+    formatter: Callable[[Any], Any] | None = None,
+    replace: bool = False,
+) -> Any:
+    """Declare and register a native SDK Agent/SandboxAgent (decorator or expression form)."""
+
+    def _register(obj: TAgent | Callable[[], TAgent]) -> TAgent:
+        fn_doc: str | None = None
+        fn_name: str | None = None
+        if isinstance(obj, AgentBase):
+            instance = obj
+        elif callable(obj):
+            fn_doc = inspect.getdoc(obj)
+            fn_name = getattr(obj, "__name__", None)
+            instance = obj()
+            if not isinstance(instance, AgentBase):
+                raise TypeError(
+                    f"@uniagent.agent factory must return AgentBase, got {type(instance).__name__}."
+                )
+        else:
+            raise TypeError(
+                f"uniagent.agent() expects an AgentBase or factory, got {type(obj).__name__}."
+            )
+
+        resolved_key = key or _derive_key(instance.name or fn_name or "agent")
+        resolved_desc = (
+            description
+            or getattr(instance, "handoff_description", None)
+            or fn_doc
+            or instance.name
+        )
+        agent_router.mount(
+            instance,
+            key=resolved_key,
+            description=str(resolved_desc),
+            mode=mode,
+            perm_node=perm_node,
+            handoff_input_type=handoff_input_type,
+            routable=routable,
+            formatter=formatter,
+            replace=replace,
+        )
+        return instance
+
+    if target is not None:
+        return _register(target)
+    return _register
 
 
 def unmount_agent(key: str) -> bool:

@@ -1,11 +1,5 @@
 from .concurrency import ConcurrencyMode, SessionConcurrencyController, concurrency_controller
-from .hitl import (
-    ApprovalService,
-    OutputFormatter,
-    ResumableFactory,
-    approval_service,
-    bind_resumable,
-)
+from .hitl import ApprovalService, OutputFormatter, approval_service
 from .hooks import CompletionCallback, CompletionHookRegistry, completion_hooks, on_completed
 from .media import extract_artifacts, prepare_input, split_utf8_chunks
 from .renderer import (
@@ -14,7 +8,7 @@ from .renderer import (
     RendererRegistry,
     StreamRenderer,
     format_default_output,
-    register_renderer,
+    renderer,
     renderer_registry,
 )
 from .runner import approve, reject, reply, resume_approval, run, stream
@@ -28,20 +22,18 @@ __all__ = [
     "PlainChunkRenderer",
     "RendererFactory",
     "RendererRegistry",
-    "ResumableFactory",
     "SessionConcurrencyController",
     "StreamRenderer",
     "approval_service",
     "approve",
-    "bind_resumable",
     "completion_hooks",
     "concurrency_controller",
     "extract_artifacts",
     "format_default_output",
     "on_completed",
     "prepare_input",
-    "register_renderer",
     "reject",
+    "renderer",
     "renderer_registry",
     "reply",
     "resume_approval",
