@@ -1,4 +1,4 @@
-# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.6)
+# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.7)
 
 > 基于 **OpenAI Agents SDK (`openai-agents >= 0.26`)** + **NoneBot2 (`>= 2.5.0`)** + **`nonebot-plugin-alconna`** + **`nonebot-plugin-orm`** + **`nonebot-plugin-uniperm`** 构建的全功能智能体运行时与多插件编排底座。
 
@@ -177,6 +177,8 @@ src/uniagent/
 - **零反向依赖的 HITL 恢复**：`@uniagent.agent(..., routable=True|False, formatter=...)` 统一承载可恢复智能体（即使直接调用 `uniagent.reply(ops_agent, ...)` 也会自动写入 `mounted:<key>`，无需单独 `bind_resumable`）；`execution/hitl.py` 前向调用 `agent_router.resolve_resumable_entry()` 恢复实例与格式化器。
 - **原生 SDK 对象透传查询**：`list_tools(ctx)`、`list_skills(ctx)`、`list_mcps(ctx)` 分别直接返回原生 SDK `Tool`、`SkillMetadata`、`MCPServer` 对象（零自定义 DTO 包装），命令层或业务层自行按需读取 `.name` / `.description` 等字段。
 
+在 Python 中用 `set_routing_strategy(SDKRouterStrategy(instructions=..., extra_tools=...))` 自定义 SDK 路由。`instructions` 接受字符串或同步回调 `(ctx, candidates) -> str`，回调接收当前 `TurnContext` 和过滤后的候选列表，候选为空时也会调用。命中粘性路由时，SDK 路由器在解析后的指令末尾附加上一轮的专家提示。`extra_tools` 接收原生 SDK 工具序列，工具会加入 `mounted:__default__` 和 `mounted:__router__`，并排在候选智能体转换出的工具之前。跨进程恢复 `mounted:__default__` 或 `mounted:__router__` 时使用内置路由配置。
+
 ### 4.2 SDK 原生渐进式 Skills、工具/MCP 透传与统一资源绑定 (`runtime/tools.py`, `runtime/skills.py`, `runtime/mcp.py`)
 
 #### Skills 渐进式披露（绝不把 `SKILL.md` 正文塞进 System Prompt）
@@ -354,7 +356,10 @@ TurnStatus = Literal[
 | `ts = uniagent.stream(agent, input, context=ctx)` | 返回 `TurnStream[TOutput]` 异步事件流，支持 `ts.cancel()` 与 `await ts.outcome()`（`coalesce` 模式自动降级为 `queue` 保持事件流语义） |
 | `await uniagent.reply(agent, input, context=ctx, formatter=...)` | 通过已注册 `StreamRenderer` 流式推送到当前渠道并返回 `TurnOutcome`；结构化输出抑制裸 JSON 碎片，生成完毕后经 `formatter` 渲染并附带 `artifacts` |
 | `await uniagent.dispatch_agent(input, context=ctx)` | 经 `agent_router` 解析最佳挂载智能体并调用 `reply()` |
-| `@uniagent.on_completed(agent)` | 同步完成或 HITL 异步审批续跑完成后的统一后处理回调 `(outcome, ctx)` |
+| `@uniagent.on_completed(agent)` | 指定智能体完成后执行回调 `(outcome, ctx)`，包括 HITL 审批续跑后的完成 |
+| `@uniagent.on_completed()` 或 `@uniagent.on_completed` | 任意智能体完成后执行回调 `(outcome, ctx)`，包括 HITL 审批续跑后的完成 |
+
+完成钩子支持同步和异步回调。先按注册顺序执行该智能体的钩子，再按注册顺序执行全局钩子。某个钩子抛出异常时记录 warning 并继续执行剩余钩子。
 
 ---
 

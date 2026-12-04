@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -49,11 +49,15 @@ class SDKRouterStrategy:
     def __init__(
         self,
         *,
-        instructions: str = DEFAULT_ROUTER_INSTRUCTIONS,
+        instructions: str | Callable[[TurnContext, list[MountedAgent]], str] = (
+            DEFAULT_ROUTER_INSTRUCTIONS
+        ),
         model: str | None = None,
+        extra_tools: Sequence[Any] = (),
     ) -> None:
         self.instructions = instructions
         self.model = model
+        self.extra_tools = tuple(extra_tools)
 
     def compose(
         self,
@@ -62,7 +66,7 @@ class SDKRouterStrategy:
         instructions: str,
         model: str | None,
     ) -> Agent[TurnContext]:
-        tools: list[Any] = []
+        tools: list[Any] = list(self.extra_tools)
         handoffs_list: list[Any] = []
         for entry in candidates:
             guard = perm_enabled(entry.perm_node) if entry.perm_node else True
@@ -103,22 +107,26 @@ class SDKRouterStrategy:
         last_agent_key: str | None = None,
     ) -> tuple[AgentBase[Any], str]:
         eff_model = self.model or plugin_config.uniagent_router_model
+        instructions = self.instructions
+        if callable(instructions):
+            instructions = instructions(ctx, candidates)
         if not candidates:
             kwargs: dict[str, Any] = {
                 "name": "uniagent_default",
-                "instructions": self.instructions,
+                "instructions": instructions,
+                "tools": list(self.extra_tools),
             }
             if eff_model:
                 kwargs["model"] = eff_model
             return Agent[TurnContext](**kwargs), "mounted:__default__"
 
-        inst = self.instructions
         if last_agent_key and any(c.key == last_agent_key for c in candidates):
-            inst = (
-                f"{self.instructions}\n\n"
+            instructions = (
+                f"{instructions}\n\n"
                 f"Context hint: The previous turn for this user was handled by "
                 f"'{last_agent_key}'. If this message is a follow-up to that specialist, "
                 "prefer routing back to it; if the user changed topics, route to the newly "
                 "matching specialist."
             )
-        return self.compose(candidates, instructions=inst, model=eff_model), "mounted:__router__"
+        router = self.compose(candidates, instructions=instructions, model=eff_model)
+        return router, "mounted:__router__"

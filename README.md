@@ -111,6 +111,36 @@ async def _(
 
 To replace the default LLM router with a custom strategy (e.g. embedding / rule / custom prompt router), implement `RoutingStrategy` and call `uniagent.set_routing_strategy(my_strategy)`.
 
+### Completion hooks
+
+Use `@uniagent.on_completed()` or `@uniagent.on_completed` to handle completed turns for any agent, including turns that complete after HITL approval. Use `@uniagent.on_completed(agent)` to register a callback for a specific agent. Callbacks receive `(outcome, context)` and can be synchronous or asynchronous. UniAgent runs agent-specific callbacks first and logs callback errors before continuing with the remaining callbacks.
+
+### SDK router customization
+
+`SDKRouterStrategy` accepts an instruction string or a synchronous function that receives the `TurnContext` and the filtered list of mounted agents. Pass native SDK tools in `extra_tools` to make them available on both the router and its fallback agent. The router places these tools before any tools generated from mounted agents.
+
+```python
+from agents import function_tool
+
+import uniagent
+
+
+@function_tool
+def list_topics() -> str:
+    """List the general topics this bot can help with."""
+    return "Orders and shipping"
+
+
+def router_instructions(ctx, candidates):
+    specialists = ", ".join(entry.key for entry in candidates) or "none"
+    return f"Answer general questions and route specialist requests when available. Specialists: {specialists}."
+
+
+uniagent.set_routing_strategy(
+    uniagent.SDKRouterStrategy(instructions=router_instructions, extra_tools=[list_topics])
+)
+```
+
 ## Key Configuration (`.env`)
 
 All configuration fields are flat `UNIAGENT_*` environment variables:

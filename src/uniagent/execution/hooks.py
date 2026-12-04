@@ -1,7 +1,7 @@
 import inspect
 import weakref
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, TypeVar, overload
 
 from agents import AgentBase
 from agents.items import HandoffOutputItem, ToolCallItem
@@ -20,13 +20,15 @@ from .hitl import OutputFormatter
 from .renderer import StreamRenderer, format_default_output
 
 CompletionCallback = Callable[[TurnOutcome[Any], TurnContext], Awaitable[None] | None]
+_CompletionCallbackT = TypeVar("_CompletionCallbackT", bound=CompletionCallback)
 
 
 class CompletionHookRegistry:
-    """Weak identity-keyed completion hook registry supporting unhashable dataclass Agents."""
+    """Store global hooks and weak identity-keyed hooks for individual agents."""
 
     def __init__(self) -> None:
         self._hooks: dict[int, list[CompletionCallback]] = {}
+        self._global_hooks: list[CompletionCallback] = []
 
     def register(self, agent: AgentBase[Any], fn: CompletionCallback) -> None:
         key = id(agent)
@@ -35,13 +37,17 @@ class CompletionHookRegistry:
             weakref.finalize(agent, self._hooks.pop, key, None)
         self._hooks[key].append(fn)
 
+    def register_global(self, fn: CompletionCallback) -> None:
+        self._global_hooks.append(fn)
+
     async def emit(
         self,
         agent: AgentBase[Any],
         outcome: TurnOutcome[Any],
         context: TurnContext,
     ) -> None:
-        for fn in list(self._hooks.get(id(agent), ())):
+        callbacks = [*self._hooks.get(id(agent), ()), *self._global_hooks]
+        for fn in callbacks:
             try:
                 res = fn(outcome, context)
                 if inspect.isawaitable(res):
@@ -53,13 +59,29 @@ class CompletionHookRegistry:
 completion_hooks = CompletionHookRegistry()
 
 
+@overload
 def on_completed(
-    agent: AgentBase[Any],
-) -> Callable[[CompletionCallback], CompletionCallback]:
-    """Register a weak-keyed callback invoked when `agent` completes (direct or HITL resumed)."""
+    agent: AgentBase[Any] | None = None,
+) -> Callable[[_CompletionCallbackT], _CompletionCallbackT]: ...
 
-    def _decorator(fn: CompletionCallback) -> CompletionCallback:
-        completion_hooks.register(agent, fn)
+
+@overload
+def on_completed(agent: _CompletionCallbackT, /) -> _CompletionCallbackT: ...
+
+
+def on_completed(
+    agent: AgentBase[Any] | CompletionCallback | None = None,
+) -> CompletionCallback | Callable[[_CompletionCallbackT], _CompletionCallbackT]:
+    """Register a completion callback for one agent or all agents."""
+    if agent is not None and not isinstance(agent, AgentBase):
+        completion_hooks.register_global(agent)
+        return agent
+
+    def _decorator(fn: _CompletionCallbackT) -> _CompletionCallbackT:
+        if agent is None:
+            completion_hooks.register_global(fn)
+        else:
+            completion_hooks.register(agent, fn)
         return fn
 
     return _decorator
