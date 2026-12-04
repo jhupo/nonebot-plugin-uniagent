@@ -6,6 +6,7 @@ from agents import RunContextWrapper
 from nonebot.adapters import Bot, Event
 from nonebot.params import Depends
 from nonebot.permission import SUPERUSER
+from pydantic import ConfigDict, InstanceOf
 from uniperm import PermContext, check_perm, evaluate_subjects, resolve_perm_context
 
 from .config import plugin_config
@@ -14,6 +15,8 @@ from .config import plugin_config
 @dataclass
 class TurnContext:
     """Host-agnostic per-turn context passed inside RunContextWrapper[TurnContext]."""
+
+    __pydantic_config__ = ConfigDict(arbitrary_types_allowed=True)
 
     session_key: str
     bot: Bot | None = None
@@ -121,4 +124,4 @@ async def get_turn_context(bot: Bot, event: Event) -> TurnContext:
     return await resolve_turn_context(bot, event)
 
 
-TurnCtx = Annotated[TurnContext, Depends(get_turn_context)]
+TurnCtx = Annotated[TurnContext, InstanceOf(), Depends(get_turn_context)]

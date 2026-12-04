@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from inspect import Parameter, signature
+from threading import Lock
 from typing import Any
 
 from agents import (
@@ -12,6 +15,7 @@ from agents import (
     set_tracing_export_api_key,
 )
 from agents.models.multi_provider import MultiProviderMap
+from nonebot import logger
 from nonebot_plugin_orm import get_session
 from sqlalchemy import delete, select
 
@@ -20,13 +24,74 @@ from ..context import TurnContext
 from ..models import ModelOverrideRecord, utcnow
 from ._store import GLOBAL_SCOPE, load_scoped_rows
 
+_langfuse_lock = Lock()
+_langfuse_flushers: list[Callable[[], None]] = []
+
+
+def _configure_langfuse(cfg: Config, *, exclusive: bool) -> None:
+    if cfg.langfuse_public_key is None or cfg.langfuse_secret_key is None:
+        return
+    public_key = cfg.langfuse_public_key.get_secret_value()
+    secret_key = cfg.langfuse_secret_key.get_secret_value()
+    if not public_key.strip() or not secret_key.strip():
+        return
+
+    with _langfuse_lock:
+        if _langfuse_flushers:
+            return
+        try:
+            from langfuse import Langfuse
+            from openinference.instrumentation.openai_agents import OpenAIAgentsInstrumentor
+
+            parameters = signature(Langfuse).parameters
+            endpoint_name = (
+                "base_url" if "host" not in parameters and "base_url" in parameters else "host"
+            )
+            client = Langfuse(
+                public_key=public_key,
+                secret_key=secret_key,
+                **{endpoint_name: cfg.langfuse_base_url},
+            )
+            instrument = OpenAIAgentsInstrumentor().instrument
+            parameters = signature(instrument).parameters
+            # OpenTelemetry forwards **kwargs to the OpenInference implementation.
+            if "exclusive_processor" in parameters or any(
+                param.kind is Parameter.VAR_KEYWORD for param in parameters.values()
+            ):
+                instrument(exclusive_processor=exclusive)
+            else:
+                instrument()
+        except ImportError:
+            logger.warning(
+                "[uniagent] Langfuse tracing is unavailable. "
+                "Install nonebot-plugin-uniagent[langfuse]."
+            )
+        except Exception as exc:
+            logger.warning(f"[uniagent] Langfuse tracing setup failed ({type(exc).__name__}).")
+        else:
+            _langfuse_flushers.append(client.flush)
+
+
+def _flush_langfuse() -> None:
+    with _langfuse_lock:
+        flushers = tuple(_langfuse_flushers)
+    for flush in flushers:
+        try:
+            flush()
+        except Exception as exc:
+            logger.warning(f"[uniagent] Langfuse trace flush failed ({type(exc).__name__}).")
+
 
 def configure_tracing(cfg: Config | None = None) -> None:
-    """Apply positive-boolean tracing config to the OpenAI Agents SDK."""
+    """Configure SDK tracing and initialize optional Langfuse instrumentation."""
     effective = cfg or plugin_config
     set_tracing_disabled(not effective.uniagent_tracing)
-    if effective.uniagent_tracing_api_key is not None:
-        set_tracing_export_api_key(effective.uniagent_tracing_api_key.get_secret_value())
+    api_key = effective.uniagent_tracing_api_key
+    export_key = api_key.get_secret_value() if api_key is not None else None
+    if export_key is not None:
+        set_tracing_export_api_key(export_key)
+    if effective.uniagent_tracing:
+        _configure_langfuse(effective, exclusive=not (export_key or "").strip())
 
 
 def register_trace_processor(processor: TracingProcessor) -> None:

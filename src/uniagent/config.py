@@ -38,6 +38,9 @@ class Config(BaseModel):
     uniagent_tracing: bool = True
     uniagent_tracing_api_key: SecretStr | None = None
     uniagent_tracing_sensitive_data: bool = True
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str | None = None
     uniagent_max_turns: int = Field(default=20, ge=1)
     uniagent_concurrency: Literal["queue", "reject", "cancel_previous", "coalesce"] = "queue"
     uniagent_max_concurrency: int = Field(default=16, ge=0)

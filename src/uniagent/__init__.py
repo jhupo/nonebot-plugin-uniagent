@@ -1,3 +1,5 @@
+from asyncio import to_thread
+
 from nonebot import get_driver, require
 from nonebot.plugin import PluginMetadata
 
@@ -72,6 +74,7 @@ from .runtime import (
     skill_catalog,
     unmount_agent,
 )
+from .runtime.providers import _flush_langfuse
 from .types import ApprovalSummary, OutputArtifact, TurnOutcome, TurnStatus, TurnStream
 
 __plugin_meta__ = PluginMetadata(
@@ -98,8 +101,11 @@ async def _on_startup() -> None:
 
 @_driver.on_shutdown
 async def _on_shutdown() -> None:
-    await mcp_registry.shutdown()
-    await sandbox_store.shutdown_all()
+    try:
+        await mcp_registry.shutdown()
+        await sandbox_store.shutdown_all()
+    finally:
+        await to_thread(_flush_langfuse)
 
 
 __all__ = [

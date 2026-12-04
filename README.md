@@ -18,7 +18,7 @@ Full-featured **OpenAI Agents SDK (`openai-agents`)** runtime and multi-agent or
 ```bash
 uv add nonebot-plugin-uniagent
 # Optional extras:
-# uv add "nonebot-plugin-uniagent[litellm,redis,docker,sqlite]"
+# uv add "nonebot-plugin-uniagent[litellm,redis,docker,sqlite,langfuse]"
 ```
 
 Run database migrations before starting NoneBot2:
@@ -131,6 +131,22 @@ All configuration fields are flat `UNIAGENT_*` environment variables:
 | `UNIAGENT_SANDBOX_IDLE_TTL` | `1800` | Seconds before reaping idle live sandboxes (`0` = disabled) |
 | `UNIAGENT_SKILLS_DIRS` | `[]` | Directories containing `SKILL.md` folders (progressive disclosure) |
 | `UNIAGENT_DEFAULT_AGENT_PERM` | `allow` | Default `uniperm` policy for auto-registered `uniagent.agent.<key>` nodes |
+
+### Langfuse tracing
+
+Install `nonebot-plugin-uniagent[langfuse]` and add the following to your NoneBot2 `.env`.
+
+```dotenv
+UNIAGENT_TRACING=true
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_BASE_URL=https://cloud.langfuse.com
+```
+
+Set `LANGFUSE_BASE_URL` to the base URL of your Langfuse instance or omit it to use the Langfuse SDK default.
+Both Langfuse keys are required. With `UNIAGENT_TRACING_API_KEY` unset, the Langfuse integration replaces the SDK's default OpenAI trace exporter. Set `UNIAGENT_TRACING_API_KEY` to explicitly enable export to OpenAI alongside Langfuse. Set `UNIAGENT_TRACING=false` to disable SDK tracing and skip Langfuse setup.
+
+Langfuse is configured when UniAgent loads and flushes buffered spans during NoneBot shutdown. Restart the bot after changing the Langfuse settings. If the optional packages are missing, UniAgent logs a warning and keeps the SDK's usual tracing behavior.
 
 ## Commands (`/agent`)
 

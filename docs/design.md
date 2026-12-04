@@ -1,4 +1,4 @@
-# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.3)
+# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.4)
 
 > 基于 **OpenAI Agents SDK (`openai-agents >= 0.26`)** + **NoneBot2 (`>= 2.5.0`)** + **`nonebot-plugin-alconna`** + **`nonebot-plugin-orm`** + **`nonebot-plugin-uniperm`** 构建的全功能智能体运行时与多插件编排底座。
 
@@ -119,7 +119,7 @@ src/uniagent/
 
 ## 3. 配置模型（扁平 `.env` 友好）
 
-`Config` 采用扁平化字段，直接对应 NoneBot2 `.env` 中的 `UNIAGENT_*` 环境变量（仅 `uniagent_providers` 与 `uniagent_mcp_servers` 保留结构化字典值）：
+`Config` 采用扁平化字段，直接对应 NoneBot2 `.env` 中的 `UNIAGENT_*` 和 `LANGFUSE_*` 环境变量（仅 `uniagent_providers` 与 `uniagent_mcp_servers` 保留结构化字典值）：
 
 | 字段 (`plugin_config.*`) | 类型与默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -145,10 +145,19 @@ src/uniagent/
 | `uniagent_sandbox_idle_ttl` | `int = 1800` | 活体沙箱空闲回收阈值（秒，`0` 关闭） |
 | `uniagent_max_file_bytes` | `int = 52428800` | 入站附件流式下载单文件上限（默认 50MB，`0` 不限） |
 | `uniagent_reply_max_bytes` | `int = 3500` | 纯文本分段发送 UTF-8 字节上限 |
-| `uniagent_tracing` | `bool = True` | 是否启用 SDK Tracing（配 `uniagent_tracing_api_key` / `sensitive_data`） |
+| `uniagent_tracing` | `bool = True` | 是否启用 SDK Tracing 和 Langfuse 集成 |
+| `uniagent_tracing_api_key` | `SecretStr \| None = None` | 显式配置 OpenAI trace 导出的密钥，允许与 Langfuse 同时导出 |
+| `uniagent_tracing_sensitive_data` | `bool = True` | SDK trace 是否包含敏感数据 |
+| `langfuse_public_key` | `SecretStr \| None = None` | 对应 `LANGFUSE_PUBLIC_KEY` |
+| `langfuse_secret_key` | `SecretStr \| None = None` | 对应 `LANGFUSE_SECRET_KEY` |
+| `langfuse_base_url` | `str \| None = None` | 对应 `LANGFUSE_BASE_URL`，省略时使用 Langfuse SDK 的默认地址 |
 | `uniagent_skills_dirs` | `list[str] = []` | `SKILL.md` 根目录列表（仅扫元数据，按需渐进式加载） |
 | `uniagent_providers` | `dict[str, ProviderProfile]` | 注入 SDK `MultiProvider` 的多模型提供商配置 |
 | `uniagent_mcp_servers` | `dict[str, MCPServerProfile]` | 静态 MCP 服务池（启动时与 DB 动态表合并） |
+
+安装 `nonebot-plugin-uniagent[langfuse]` 后，同时设置 `LANGFUSE_PUBLIC_KEY` 和 `LANGFUSE_SECRET_KEY`，并启用 `UNIAGENT_TRACING`。`configure_tracing()` 在插件加载时初始化 Langfuse 客户端和 OpenInference 插桩，重复调用只初始化一次。未设置 `UNIAGENT_TRACING_API_KEY` 时，OpenInference 替换 SDK 的默认 processor，避免使用 `OPENAI_API_KEY` 向 OpenAI 导出 trace。设置该字段时，OpenInference 追加 processor，两个后端同时接收 trace。使用 Langfuse 独占模式时，请在 UniAgent 加载后调用 `register_trace_processor()` 添加自定义 processor。
+
+可选依赖缺失时，插件记录 warning 并保留 SDK 原有的 tracing 行为。NoneBot 关闭时，插件在工作线程中调用 Langfuse 的 `flush()`。
 
 ---
 
