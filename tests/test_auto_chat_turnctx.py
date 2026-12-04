@@ -40,3 +40,16 @@ def test_turnctx_requires_a_turncontext_instance() -> None:
     assert adapter.validate_python(context) is context
     with pytest.raises(ValidationError, match="is_instance_of"):
         adapter.validate_python({"session_key": "example"})
+
+
+def test_auto_chat_skips_command_start_prefixes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from nonebot import get_driver
+
+    from uniagent.commands import _not_command
+
+    monkeypatch.setattr(get_driver().config, "command_start", {"/", ""})
+    assert not _not_command(SimpleNamespace(get_plaintext=lambda: "/kb --help"))
+    assert not _not_command(SimpleNamespace(get_plaintext=lambda: "  /unknown"))
+    assert _not_command(SimpleNamespace(get_plaintext=lambda: "hello world"))

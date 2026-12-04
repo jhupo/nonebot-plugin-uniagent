@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable
 
 from arclet.alconna import Arparma
-from nonebot import on_message
+from nonebot import get_driver, on_message
 from nonebot.adapters import Bot, Event
 from nonebot.matcher import Matcher
 from nonebot.rule import to_me
@@ -116,9 +116,14 @@ async def _on_agent_help(arp: Arparma, matcher: Matcher) -> None:
     await matcher.finish(format_agent_help(arp))
 
 
+def _not_command(event: Event) -> bool:
+    prefixes = tuple(p for p in get_driver().config.command_start if p)
+    return not prefixes or not event.get_plaintext().lstrip().startswith(prefixes)
+
+
 if plugin_config.uniagent_auto_chat:
     _auto_chat = on_message(
-        rule=to_me(),
+        rule=to_me() & _not_command,
         permission=require_perm(PERM_AGENT_CHAT),
         priority=99,
         block=True,
