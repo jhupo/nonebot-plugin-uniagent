@@ -118,6 +118,7 @@ All configuration fields are flat `UNIAGENT_*` environment variables:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `UNIAGENT_MODEL` | `None` | Global default model (e.g. `openai/gpt-5` or `deepseek/deepseek-chat`) |
+| `UNIAGENT_REASONING_EFFORT` | `None` | Default reasoning effort for supported models (e.g. `low`, `medium`, `high`) |
 | `UNIAGENT_ROUTER_MODEL` | `None` | Optional lightweight model for `SDKRouterStrategy` |
 | `UNIAGENT_AUTO_CHAT` | `false` | Enable built-in `to_me()` router matcher using mounted agents |
 | `UNIAGENT_CONCURRENCY` | `queue` | Per-session mode: `queue` \| `reject` \| `cancel_previous` \| `coalesce` |
@@ -131,6 +132,8 @@ All configuration fields are flat `UNIAGENT_*` environment variables:
 | `UNIAGENT_SANDBOX_IDLE_TTL` | `1800` | Seconds before reaping idle live sandboxes (`0` = disabled) |
 | `UNIAGENT_SKILLS_DIRS` | `[]` | Directories containing `SKILL.md` folders (progressive disclosure) |
 | `UNIAGENT_DEFAULT_AGENT_PERM` | `allow` | Default `uniperm` policy for auto-registered `uniagent.agent.<key>` nodes |
+
+Set `UNIAGENT_REASONING_EFFORT=high` in `.env` to set `RunConfig.model_settings.reasoning.effort` for UniAgent runs. An unset or blank value leaves the SDK's existing model settings behavior in effect. When you pass model settings in a `run_config` dictionary, an explicit `reasoning` value takes precedence. A complete `RunConfig` is passed through as supplied.
 
 ### Langfuse tracing
 

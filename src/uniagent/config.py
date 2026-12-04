@@ -1,7 +1,8 @@
 from typing import Any, Literal
 
 from nonebot import get_plugin_config
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from openai.types.shared import ReasoningEffort
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 
 class ProviderProfile(BaseModel):
@@ -34,6 +35,7 @@ class Config(BaseModel):
     """Flat, env-friendly NoneBot2 plugin configuration for uniagent."""
 
     uniagent_model: str | None = None
+    uniagent_reasoning_effort: ReasoningEffort | None = None
     uniagent_stream: bool = True
     uniagent_tracing: bool = True
     uniagent_tracing_api_key: SecretStr | None = None
@@ -75,6 +77,11 @@ class Config(BaseModel):
     uniagent_skills_dirs: list[str] = Field(default_factory=list)
     uniagent_providers: dict[str, ProviderProfile] = Field(default_factory=dict)
     uniagent_mcp_servers: dict[str, MCPServerProfile] = Field(default_factory=dict)
+
+    @field_validator("uniagent_reasoning_effort", mode="before")
+    @classmethod
+    def _normalize_reasoning_effort(cls, value: object) -> object:
+        return (value.strip() or None) if isinstance(value, str) else value
 
 
 plugin_config: Config = get_plugin_config(Config)

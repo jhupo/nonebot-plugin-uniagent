@@ -1,4 +1,4 @@
-# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.4)
+# `nonebot-plugin-uniagent` 架构与设计文档 (v0.3.5)
 
 > 基于 **OpenAI Agents SDK (`openai-agents >= 0.26`)** + **NoneBot2 (`>= 2.5.0`)** + **`nonebot-plugin-alconna`** + **`nonebot-plugin-orm`** + **`nonebot-plugin-uniperm`** 构建的全功能智能体运行时与多插件编排底座。
 
@@ -124,6 +124,7 @@ src/uniagent/
 | 字段 (`plugin_config.*`) | 类型与默认值 | 说明 |
 | :--- | :--- | :--- |
 | `uniagent_model` | `str \| None = None` | 全局默认模型标识（如 `openai/gpt-5`、`deepseek/deepseek-chat`） |
+| `uniagent_reasoning_effort` | `ReasoningEffort \| None = None` | 对应 `UNIAGENT_REASONING_EFFORT`，为支持推理的模型设置默认推理强度 |
 | `uniagent_router_model` | `str \| None = None` | 路由策略模型（默认回退至 `uniagent_model`） |
 | `uniagent_stream` | `bool = True` | 默认是否启用流式执行与渲染 |
 | `uniagent_max_turns` | `int = 20` | 单次 `Runner.run*` 最大轮次上限 |
@@ -154,6 +155,8 @@ src/uniagent/
 | `uniagent_skills_dirs` | `list[str] = []` | `SKILL.md` 根目录列表（仅扫元数据，按需渐进式加载） |
 | `uniagent_providers` | `dict[str, ProviderProfile]` | 注入 SDK `MultiProvider` 的多模型提供商配置 |
 | `uniagent_mcp_servers` | `dict[str, MCPServerProfile]` | 静态 MCP 服务池（启动时与 DB 动态表合并） |
+
+在 `.env` 中设置 `UNIAGENT_REASONING_EFFORT=high`，会将推理强度写入 UniAgent 生成的 `RunConfig.model_settings.reasoning.effort`。省略该变量或留空时沿用原有 SDK 行为。字典形式的 `run_config` 通过 SDK 的 `ModelSettings.resolve()` 合并，调用方提供的非空 `reasoning` 字段整体优先。直接传入的 `RunConfig` 实例原样使用。
 
 安装 `nonebot-plugin-uniagent[langfuse]` 后，同时设置 `LANGFUSE_PUBLIC_KEY` 和 `LANGFUSE_SECRET_KEY`，并启用 `UNIAGENT_TRACING`。`configure_tracing()` 在插件加载时初始化 Langfuse 客户端和 OpenInference 插桩，重复调用只初始化一次。未设置 `UNIAGENT_TRACING_API_KEY` 时，OpenInference 替换 SDK 的默认 processor，避免使用 `OPENAI_API_KEY` 向 OpenAI 导出 trace。设置该字段时，OpenInference 追加 processor，两个后端同时接收 trace。使用 Langfuse 独占模式时，请在 UniAgent 加载后调用 `register_trace_processor()` 添加自定义 processor。
 

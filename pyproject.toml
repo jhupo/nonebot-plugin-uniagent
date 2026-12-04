@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nonebot-plugin-uniagent"
-version = "0.3.4"
+version = "0.3.5"
 description = "Full-featured OpenAI Agents SDK runtime and multi-agent orchestration plugin for NoneBot2."
 readme = "README.md"
 license = { file = "LICENSE" }

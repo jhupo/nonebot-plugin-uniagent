@@ -6,6 +6,7 @@ from typing import Any
 from agents import (
     AsyncOpenAI,
     ModelProvider,
+    ModelSettings,
     MultiProvider,
     OpenAIProvider,
     RunConfig,
@@ -17,6 +18,7 @@ from agents import (
 from agents.models.multi_provider import MultiProviderMap
 from nonebot import logger
 from nonebot_plugin_orm import get_session
+from openai.types.shared import Reasoning
 from sqlalchemy import delete, select
 
 from ..config import Config, ProviderProfile, plugin_config
@@ -201,6 +203,11 @@ class ProviderRegistry:
             return overrides
 
         extra = dict(overrides) if isinstance(overrides, dict) else {}
+        effort = self._cfg.uniagent_reasoning_effort
+        if effort is not None:
+            default_settings = ModelSettings(reasoning=Reasoning(effort=effort))
+            extra["model_settings"] = default_settings.resolve(extra.get("model_settings"))
+
         trace_meta: dict[str, Any] = {}
         group_id: str | None = None
         if context is not None:
