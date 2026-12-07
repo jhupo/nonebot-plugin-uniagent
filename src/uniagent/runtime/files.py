@@ -350,6 +350,8 @@ def format_sandbox_uploads_index(files: list[SessionFile]) -> str:
 def make_sandbox_upload_overrides(
     base_manifest: Any,
     session_dir: Path,
+    *,
+    include_host_grant: bool = False,
 ) -> dict[str, Any]:
     """Attach a session's persisted file directory read-only at uploads/ in a manifest."""
     manifest = (
@@ -361,18 +363,19 @@ def make_sandbox_upload_overrides(
     entries.setdefault("uploads", LocalDir(src=session_dir))
     manifest.entries = entries
 
-    grants = list(manifest.extra_path_grants)
-    host_str = str(session_dir)
-    if all(g.host_path != host_str for g in grants):
-        grants.append(
-            SandboxPathGrant(
-                path="/uploads",
-                host_path=host_str,
-                read_only=True,
-                description="Persisted session uploaded files",
+    if include_host_grant:
+        grants = list(manifest.extra_path_grants)
+        host_str = str(session_dir)
+        if all(g.host_path != host_str for g in grants):
+            grants.append(
+                SandboxPathGrant(
+                    path="/uploads",
+                    host_path=host_str,
+                    read_only=True,
+                    description="Persisted session uploaded files",
+                )
             )
-        )
-    manifest.extra_path_grants = tuple(grants)
+        manifest.extra_path_grants = tuple(grants)
     return {"default_manifest": manifest}
 
 

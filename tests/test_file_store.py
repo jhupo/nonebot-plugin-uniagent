@@ -82,16 +82,23 @@ async def test_prepare_input_persists_file_and_mounts_on_sandbox(
     assert fetched.read_bytes() == b"PK\x03\x04xlsx"
     assert len(await list_session_files(key)) == 1
 
-    # SandboxAgent automatically mounts uploads/ read-only and lists files in instructions.
+    # SandboxAgent automatically mounts uploads/ and lists files in instructions.
     sbox = SandboxAgent(name="cleaner", instructions="Clean uploaded files.")
     prepared = await prepare_agent(sbox, context=TurnContext(session_key=key))
     assert "uploads" in prepared.default_manifest.entries
-    assert any(
-        g.path == "/uploads" and g.read_only
-        for g in prepared.default_manifest.extra_path_grants
-    )
+    assert not prepared.default_manifest.extra_path_grants
     assert "uploads/" in prepared.instructions
     assert "data.xlsx" in prepared.instructions
+
+    # Docker backend also receives a read-only host_path grant for /uploads.
+    from uniagent.config import plugin_config
+
+    monkeypatch.setattr(plugin_config, "uniagent_sandbox_backend", "docker")
+    docker_prepared = await prepare_agent(sbox, context=TurnContext(session_key=key))
+    assert any(
+        g.path == "/uploads" and g.read_only
+        for g in docker_prepared.default_manifest.extra_path_grants
+    )
 
     # Also verify save_session_file top-level helper.
     extra = await save_session_file(key, name="extra.txt", data=b"hi")

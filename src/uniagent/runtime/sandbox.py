@@ -20,6 +20,8 @@ try:
 except ImportError:
     _docker_from_env = None
 
+_UnixLocalSandboxClient: Any = getattr(sandboxes, "UnixLocalSandboxClient", None)
+
 
 class SandboxStateStore:
     """Persist, restore, and idle-reap SDK SandboxSessionState records."""
@@ -32,16 +34,23 @@ class SandboxStateStore:
         self._docker_client: Any = None
 
     def is_available(self) -> bool:
-        image = (self._cfg.uniagent_sandbox_image or "").strip()
-        return (
-            self._cfg.uniagent_sandbox_backend == "docker"
-            and bool(image)
-            and _docker_from_env is not None
-        )
+        backend = self._cfg.uniagent_sandbox_backend
+        if backend == "local":
+            return _UnixLocalSandboxClient is not None
+        if backend == "docker":
+            image = (self._cfg.uniagent_sandbox_image or "").strip()
+            return bool(image) and _docker_from_env is not None
+        return False
 
     async def _backend_kwargs(self) -> dict[str, Any]:
         if not self.is_available():
             return {}
+        if self._cfg.uniagent_sandbox_backend == "local":
+            return {
+                "client": _UnixLocalSandboxClient(),
+                "snapshot": NoopSnapshotSpec(),
+                "archive_limits": SandboxArchiveLimits(),
+            }
         if self._docker_client is None:
             assert _docker_from_env is not None
             self._docker_client = await asyncio.to_thread(_docker_from_env, timeout=15)

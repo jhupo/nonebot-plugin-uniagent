@@ -46,6 +46,18 @@ async def test_sandbox_runtime_docker_backend_and_shutdown():
         fake_docker.close.assert_called_once()
 
 
+@pytest.mark.asyncio
+async def test_sandbox_runtime_local_backend():
+    cfg = Config(uniagent_sandbox_backend="local")
+    store = sandbox_mod.SandboxStateStore(cfg)
+    fake_local = object()
+    with patch.object(sandbox_mod, "_UnixLocalSandboxClient", return_value=fake_local):
+        assert store.is_available() is True
+        run_cfg = await store.make_run_config("sess-local")
+        assert run_cfg is not None
+        assert run_cfg.client is fake_local
+
+
 def test_sandbox_runtime_disabled_by_default():
     store = sandbox_mod.SandboxStateStore(Config())
     assert store.is_available() is False

@@ -97,7 +97,9 @@ async def prepare_agent(
             )
             clone_kwargs.update(
                 make_sandbox_upload_overrides(
-                    base_manifest, file_store.session_dir(context.session_key)
+                    base_manifest,
+                    file_store.session_dir(context.session_key),
+                    include_host_grant=plugin_config.uniagent_sandbox_backend == "docker",
                 )
             )
             extra_sections.append(format_sandbox_uploads_index(session_files))
