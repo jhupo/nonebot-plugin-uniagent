@@ -161,7 +161,11 @@ async def assemble_run_kwargs(
     if "max_turns" not in kwargs:
         kwargs["max_turns"] = plugin_config.uniagent_max_turns
 
-    sandbox_cfg = await sandbox_store.make_run_config(context.session_key)
+    sandbox_cfg = (
+        await sandbox_store.make_run_config(context.session_key)
+        if isinstance(agent, SandboxAgent)
+        else None
+    )
     resolved_model, _ = await resolve_model(context.session_key)
     overrides = kwargs.pop("run_config", None)
     kwargs["run_config"] = provider_registry.make_run_config(

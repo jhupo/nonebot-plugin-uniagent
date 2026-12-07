@@ -72,6 +72,9 @@ class Config(BaseModel):
     uniagent_session_encrypt_key: SecretStr | None = None
     uniagent_sandbox_mode: Literal["ephemeral", "persistent"] = "ephemeral"
     uniagent_sandbox_idle_ttl: int = Field(default=1800, ge=0)
+    uniagent_sandbox_backend: Literal["none", "docker"] = "none"
+    uniagent_sandbox_image: str | None = None
+    uniagent_sandbox_network: str = "none"
     uniagent_max_file_bytes: int = Field(default=50 * 1024 * 1024, ge=0)
     uniagent_files_dir: str | None = None
     uniagent_file_ttl: int = Field(default=7 * 86400, ge=0)

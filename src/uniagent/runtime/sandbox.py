@@ -5,14 +5,20 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agents.result import RunResultBase
-from agents.sandbox import SandboxRunConfig
+from agents.sandbox import SandboxArchiveLimits, SandboxRunConfig, sandboxes
 from agents.sandbox.session.sandbox_session_state import SandboxSessionState
+from agents.sandbox.snapshot import NoopSnapshotSpec
 from nonebot import logger
 from nonebot_plugin_orm import get_session
 from sqlalchemy import delete, select
 
 from ..config import Config, plugin_config
 from ..models import SandboxState, utcnow
+
+try:
+    from docker import from_env as _docker_from_env
+except ImportError:
+    _docker_from_env = None
 
 
 class SandboxStateStore:
@@ -23,6 +29,32 @@ class SandboxStateStore:
         self._live_sessions: dict[str, Any] = {}
         self._live_last_used: dict[str, datetime] = {}
         self._reaper_task: asyncio.Task[None] | None = None
+        self._docker_client: Any = None
+
+    def is_available(self) -> bool:
+        image = (self._cfg.uniagent_sandbox_image or "").strip()
+        return (
+            self._cfg.uniagent_sandbox_backend == "docker"
+            and bool(image)
+            and _docker_from_env is not None
+        )
+
+    async def _backend_kwargs(self) -> dict[str, Any]:
+        if not self.is_available():
+            return {}
+        if self._docker_client is None:
+            assert _docker_from_env is not None
+            self._docker_client = await asyncio.to_thread(_docker_from_env, timeout=15)
+        image = (self._cfg.uniagent_sandbox_image or "").strip()
+        return {
+            "client": sandboxes.DockerSandboxClient(self._docker_client),
+            "options": sandboxes.DockerSandboxClientOptions(
+                image=image,
+                network_mode=self._cfg.uniagent_sandbox_network,
+            ),
+            "snapshot": NoopSnapshotSpec(),
+            "archive_limits": SandboxArchiveLimits(),
+        }
 
     async def load_state(self, session_key: str) -> SandboxSessionState | None:
         if self._cfg.uniagent_sandbox_mode != "persistent":
@@ -100,16 +132,17 @@ class SandboxStateStore:
             await self.save_state(session_key, agent_name, resume_state)
 
     async def make_run_config(self, session_key: str) -> SandboxRunConfig | None:
-        if self._cfg.uniagent_sandbox_mode != "persistent":
-            return None
-        live = self._live_sessions.get(session_key)
-        if live is not None:
-            self._live_last_used[session_key] = utcnow()
-            return SandboxRunConfig(session=live)
-        state = await self.load_state(session_key)
-        if state is None:
-            return None
-        return SandboxRunConfig(session_state=state)
+        kwargs = await self._backend_kwargs()
+        if self._cfg.uniagent_sandbox_mode == "persistent":
+            live = self._live_sessions.get(session_key)
+            if live is not None:
+                self._live_last_used[session_key] = utcnow()
+                kwargs["session"] = live
+            else:
+                state = await self.load_state(session_key)
+                if state is not None:
+                    kwargs["session_state"] = state
+        return SandboxRunConfig(**kwargs) if kwargs else None
 
     async def reap_idle(self) -> int:
         """Shutdown live in-process sandbox sessions idle past uniagent_sandbox_idle_ttl."""
@@ -193,6 +226,15 @@ class SandboxStateStore:
                     await live.shutdown()
                 except Exception as exc:
                     logger.warning(f"[uniagent] sandbox shutdown error '{key}': {exc}")
+        if self._docker_client is not None:
+            with contextlib.suppress(Exception):
+                self._docker_client.close()
+            self._docker_client = None
 
 
 sandbox_store = SandboxStateStore(plugin_config)
+
+
+def sandbox_available() -> bool:
+    """Return True when a configured sandbox backend (e.g. Docker) is ready."""
+    return sandbox_store.is_available()

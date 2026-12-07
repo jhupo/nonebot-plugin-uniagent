@@ -49,7 +49,7 @@ from .router import (
     set_routing_strategy,
     unmount_agent,
 )
-from .sandbox import SandboxStateStore, sandbox_store
+from .sandbox import SandboxStateStore, sandbox_available, sandbox_store
 from .sessions import SessionManager, session_manager
 from .skills import (
     ScopedLazySkillSource,
@@ -121,6 +121,7 @@ __all__ = [
     "resolve_model",
     "resolve_skills",
     "safe_purge_expired",
+    "sandbox_available",
     "sandbox_store",
     "save_session_file",
     "session_manager",
