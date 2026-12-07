@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from agents.sandbox.entries import LocalDir
+from agents.sandbox.manifest import Manifest
+from agents.sandbox.workspace_paths import SandboxPathGrant
 from nonebot import logger
 from nonebot_plugin_orm import get_session
 from pydantic import BaseModel, ConfigDict
@@ -145,38 +148,42 @@ class SessionFileStore:
             expires_at=expires_at,
         )
         evicted_paths: list[Path] = []
-        async with get_session() as sess:
-            sess.add(row)
-            await sess.flush()
+        try:
+            async with get_session() as sess:
+                sess.add(row)
+                await sess.flush()
 
-            rows = list(
-                (
-                    await sess.scalars(
-                        select(UniAgentFile)
-                        .where(UniAgentFile.session_key == session_key)
-                        .order_by(desc(UniAgentFile.created_at), desc(UniAgentFile.id))
-                    )
-                ).all()
-            )
-            max_files = self._cfg.uniagent_max_session_files
-            max_bytes = self._cfg.uniagent_max_session_file_bytes
-            kept_count = 0
-            kept_bytes = 0
-            for existing in rows:
-                expired = _is_expired(existing.expires_at, now)
-                over_count = kept_count >= max_files
-                over_bytes = (
-                    max_bytes > 0
-                    and kept_count > 0
-                    and kept_bytes + existing.size > max_bytes
+                rows = list(
+                    (
+                        await sess.scalars(
+                            select(UniAgentFile)
+                            .where(UniAgentFile.session_key == session_key)
+                            .order_by(desc(UniAgentFile.created_at), desc(UniAgentFile.id))
+                        )
+                    ).all()
                 )
-                if expired or over_count or over_bytes:
-                    evicted_paths.append(self.base_dir() / existing.storage_path)
-                    await sess.delete(existing)
-                else:
-                    kept_count += 1
-                    kept_bytes += existing.size
-            await sess.commit()
+                max_files = self._cfg.uniagent_max_session_files
+                max_bytes = self._cfg.uniagent_max_session_file_bytes
+                kept_count = 0
+                kept_bytes = 0
+                for existing in rows:
+                    expired = _is_expired(existing.expires_at, now)
+                    over_count = kept_count >= max_files
+                    over_bytes = (
+                        max_bytes > 0
+                        and kept_count > 0
+                        and kept_bytes + existing.size > max_bytes
+                    )
+                    if expired or over_count or over_bytes:
+                        evicted_paths.append(self.base_dir() / existing.storage_path)
+                        await sess.delete(existing)
+                    else:
+                        kept_count += 1
+                        kept_bytes += existing.size
+                await sess.commit()
+        except BaseException:
+            await asyncio.to_thread(_unlink_quiet, dest)
+            raise
 
         for path in evicted_paths:
             await asyncio.to_thread(_unlink_quiet, path)
@@ -263,22 +270,20 @@ class SessionFileStore:
                 return handle
         return None
 
-    async def purge_expired(self) -> int:
+    async def purge_expired(self, *, session_key: str | None = None) -> int:
         now = utcnow()
         removed_paths: list[Path] = []
         async with get_session() as sess:
-            rows = list(
-                (
-                    await sess.scalars(
-                        select(UniAgentFile).where(UniAgentFile.expires_at.is_not(None))
-                    )
-                ).all()
-            )
+            stmt = select(UniAgentFile).where(UniAgentFile.expires_at.is_not(None))
+            if session_key is not None:
+                stmt = stmt.where(UniAgentFile.session_key == session_key)
+            rows = list((await sess.scalars(stmt)).all())
             for row in rows:
                 if _is_expired(row.expires_at, now):
                     removed_paths.append(self.base_dir() / row.storage_path)
                     await sess.delete(row)
-            await sess.commit()
+            if removed_paths:
+                await sess.commit()
         for path in removed_paths:
             await asyncio.to_thread(_unlink_quiet, path)
         return len(removed_paths)
@@ -347,10 +352,6 @@ def make_sandbox_upload_overrides(
     session_dir: Path,
 ) -> dict[str, Any]:
     """Attach a session's persisted file directory read-only at uploads/ in a manifest."""
-    from agents.sandbox.entries import LocalDir
-    from agents.sandbox.manifest import Manifest
-    from agents.sandbox.workspace_paths import SandboxPathGrant
-
     manifest = (
         base_manifest.model_copy(deep=True)
         if isinstance(base_manifest, Manifest)

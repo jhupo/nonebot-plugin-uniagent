@@ -38,12 +38,13 @@ async def prepare_agent(
     mcp_server_names: Sequence[str] | None = None,
     extra_tools: Sequence[Any] | None = None,
     is_resumed: bool = False,
+    inject_mcps: bool = True,
 ) -> AgentBase[Any]:
     """Clone and equip an Agent or SandboxAgent with policies, bindings, and progressive skills."""
     agent_router.track_agent(agent)
     injected_tools = tuple(extra_tools or ())
     target_ids = agent_router.agent_identifiers(agent)
-    bound_mcps = await resolve_mcps(target_ids, context)
+    bound_mcps = await resolve_mcps(target_ids, context) if inject_mcps else []
     allowed_skills = await resolve_skills(target_ids, context)
 
     clone_kwargs: dict[str, Any] = {}
@@ -86,6 +87,7 @@ async def prepare_agent(
     # 2.5 Auto-mount persisted session files read-only at uploads/ for SandboxAgent.
     if isinstance(agent, SandboxAgent) and context.session_key:
         try:
+            await file_store.purge_expired(session_key=context.session_key)
             session_files = await file_store.list_files(context.session_key, limit=20)
         except Exception:
             session_files = []

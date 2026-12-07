@@ -45,6 +45,7 @@ async def _execute_single_run(
     mcp_servers: Sequence[str] | None = None,
     extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
+    inject_mcps: bool = True,
     run_kwargs: dict[str, Any],
 ) -> TurnOutcome[Any]:
     is_resumed = isinstance(input_data, RunState)
@@ -55,6 +56,7 @@ async def _execute_single_run(
         mcp_server_names=mcp_servers,
         extra_tools=extra_tools,
         is_resumed=is_resumed,
+        inject_mcps=inject_mcps,
     )
     kwargs = await assemble_run_kwargs(prepared, ctx, run_kwargs, is_resumed=is_resumed)
     try:
@@ -135,6 +137,8 @@ async def run(
     mcp_servers: Sequence[str] | None = None,
     extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
+    bypass_concurrency: bool = False,
+    inject_mcps: bool = True,
     **run_kwargs: Any,
 ) -> TurnOutcome[TOutput]: ...
 
@@ -150,6 +154,8 @@ async def run(
     mcp_servers: Sequence[str] | None = None,
     extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
+    bypass_concurrency: bool = False,
+    inject_mcps: bool = True,
     **run_kwargs: Any,
 ) -> TurnOutcome[Any]: ...
 
@@ -164,10 +170,24 @@ async def run(
     mcp_servers: Sequence[str] | None = None,
     extra_tools: Sequence[Any] | None = None,
     resumable_key: str = "",
+    bypass_concurrency: bool = False,
+    inject_mcps: bool = True,
     **run_kwargs: Any,
 ) -> TurnOutcome[Any]:
     """Execute a native SDK Agent/SandboxAgent and return TurnOutcome without sending replies."""
     ctx = context or TurnContext(session_key=session_key or f"ephemeral:{agent.name}")
+    if bypass_concurrency:
+        return await _execute_single_run(
+            agent,
+            input_data,
+            ctx,
+            output_type=output_type,
+            mcp_servers=mcp_servers,
+            extra_tools=extra_tools,
+            resumable_key=resumable_key,
+            inject_mcps=inject_mcps,
+            run_kwargs=run_kwargs,
+        )
     return await _run_with_coalesce(
         agent,
         input_data,
@@ -180,6 +200,7 @@ async def run(
             mcp_servers=mcp_servers,
             extra_tools=tools,
             resumable_key=resumable_key,
+            inject_mcps=inject_mcps,
             run_kwargs=run_kwargs,
         ),
         extra_tools=extra_tools,

@@ -5,6 +5,7 @@ from typing import Any
 
 from agents.items import ToolCallOutputItem
 from agents.result import RunResultBase
+from nonebot import logger
 
 from ..config import plugin_config
 from ..context import TurnContext, is_group_context, sender_label
@@ -192,7 +193,10 @@ async def prepare_input(
                         data=raw_bytes,
                         mime_type=seg_data.get("mime_type") or mimetypes.guess_type(name)[0],
                     )
-                except Exception:
+                except Exception as exc:
+                    logger.warning(
+                        f"[uniagent] failed to persist attachment '{name}': {exc}"
+                    )
                     saved_file = None
             if context is not None:
                 entry: dict[str, Any] = {
