@@ -9,6 +9,7 @@ from agents.result import RunResultBase
 from ..config import plugin_config
 from ..context import TurnContext, is_group_context, sender_label
 from ..exceptions import FileTooLargeError
+from ..runtime.files import file_store
 from ..types import OutputArtifact
 
 
@@ -182,18 +183,38 @@ async def prepare_input(
         if seg_type in ("file", "audio", "video"):
             name = str(seg_data.get("name") or f"attachment.{seg_type}")
             raw_bytes = await _download_segment_bytes(seg_data, context, limit)
+            saved_file = None
+            if raw_bytes is not None and context is not None and context.session_key:
+                try:
+                    saved_file = await file_store.save(
+                        context.session_key,
+                        name=name,
+                        data=raw_bytes,
+                        mime_type=seg_data.get("mime_type") or mimetypes.guess_type(name)[0],
+                    )
+                except Exception:
+                    saved_file = None
             if context is not None:
-                context.attachments.append(
-                    {
-                        "kind": seg_type,
-                        "name": name,
-                        "size": len(raw_bytes) if raw_bytes is not None else seg_data.get("size"),
-                        "data": raw_bytes,
-                        "url": seg_data.get("url"),
-                        "download_code": seg_data.get("download_code") or seg_data.get("id"),
-                    }
+                entry: dict[str, Any] = {
+                    "kind": seg_type,
+                    "name": name,
+                    "size": len(raw_bytes) if raw_bytes is not None else seg_data.get("size"),
+                    "data": raw_bytes,
+                    "url": seg_data.get("url"),
+                    "download_code": seg_data.get("download_code") or seg_data.get("id"),
+                }
+                if saved_file is not None:
+                    entry["file_id"] = saved_file.id
+                    entry["path"] = str(saved_file.path)
+                    entry["mime_type"] = saved_file.mime_type
+                context.attachments.append(entry)
+            if saved_file is not None:
+                text_parts.append(
+                    f'[Attached {seg_type}: file_id={saved_file.id} '
+                    f'name="{saved_file.name}" size={saved_file.size}]'
                 )
-            text_parts.append(f"[Attached {seg_type}: {name}]")
+            else:
+                text_parts.append(f"[Attached {seg_type}: {name}]")
 
     merged_text = "\n".join(part for part in text_parts if part).strip()
     if prefix and merged_text:

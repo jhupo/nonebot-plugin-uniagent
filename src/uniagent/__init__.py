@@ -58,10 +58,14 @@ from .runtime import (
     RoutingStrategy,
     ScopedLazySkillSource,
     SDKRouterStrategy,
+    SessionFile,
     agent,
     agent_router,
     configure_tracing,
+    file_store,
+    get_session_file,
     list_mcps,
+    list_session_files,
     list_skills,
     list_tools,
     mcp_registry,
@@ -69,7 +73,9 @@ from .runtime import (
     register_provider,
     register_trace_processor,
     resolve_agent,
+    safe_purge_expired,
     sandbox_store,
+    save_session_file,
     set_routing_strategy,
     skill_catalog,
     unmount_agent,
@@ -97,6 +103,7 @@ async def _on_startup() -> None:
     await mcp_registry.startup()
     skill_catalog.reload()
     sandbox_store.start_reaper()
+    await safe_purge_expired()
 
 
 @_driver.on_shutdown
@@ -131,6 +138,7 @@ __all__ = [
     "RoutingStrategy",
     "SDKRouterStrategy",
     "ScopedLazySkillSource",
+    "SessionFile",
     "StdioMCPForbiddenError",
     "StreamRenderer",
     "TurnContext",
@@ -146,9 +154,12 @@ __all__ = [
     "check_turn_perm",
     "derive_session_key",
     "dispatch_agent",
+    "file_store",
     "format_agent_help",
+    "get_session_file",
     "get_turn_context",
     "list_mcps",
+    "list_session_files",
     "list_skills",
     "list_tools",
     "mcp_servers",
@@ -164,6 +175,7 @@ __all__ = [
     "resolve_agent",
     "resolve_turn_context",
     "run",
+    "save_session_file",
     "set_routing_strategy",
     "skill_catalog",
     "stream",

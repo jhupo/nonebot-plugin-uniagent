@@ -73,6 +73,10 @@ class Config(BaseModel):
     uniagent_sandbox_mode: Literal["ephemeral", "persistent"] = "ephemeral"
     uniagent_sandbox_idle_ttl: int = Field(default=1800, ge=0)
     uniagent_max_file_bytes: int = Field(default=50 * 1024 * 1024, ge=0)
+    uniagent_files_dir: str | None = None
+    uniagent_file_ttl: int = Field(default=7 * 86400, ge=0)
+    uniagent_max_session_files: int = Field(default=50, ge=1)
+    uniagent_max_session_file_bytes: int = Field(default=200 * 1024 * 1024, ge=0)
     uniagent_reply_max_bytes: int = Field(default=3500, ge=0)
     uniagent_skills_dirs: list[str] = Field(default_factory=list)
     uniagent_providers: dict[str, ProviderProfile] = Field(default_factory=dict)

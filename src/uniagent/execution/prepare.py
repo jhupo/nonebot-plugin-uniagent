@@ -10,9 +10,12 @@ from ..context import TurnContext, sender_label
 from ..runtime import (
     agent_router,
     apply_tool_policies,
+    file_store,
+    format_sandbox_uploads_index,
     format_skills_index,
     make_read_skill_tool,
     make_sandbox_skill_overrides,
+    make_sandbox_upload_overrides,
     mcp_registry,
     provider_registry,
     resolve_mcps,
@@ -79,6 +82,23 @@ async def prepare_agent(
         a is not b for a, b in zip(filtered_tools, orig_tools, strict=False)
     ):
         clone_kwargs["tools"] = filtered_tools
+
+    # 2.5 Auto-mount persisted session files read-only at uploads/ for SandboxAgent.
+    if isinstance(agent, SandboxAgent) and context.session_key:
+        try:
+            session_files = await file_store.list_files(context.session_key, limit=20)
+        except Exception:
+            session_files = []
+        if session_files:
+            base_manifest = clone_kwargs.get(
+                "default_manifest", getattr(agent, "default_manifest", None)
+            )
+            clone_kwargs.update(
+                make_sandbox_upload_overrides(
+                    base_manifest, file_store.session_dir(context.session_key)
+                )
+            )
+            extra_sections.append(format_sandbox_uploads_index(session_files))
 
     # 3. Group speaker identity boundary & pending HITL reminder (for str/None instructions).
     base_inst = getattr(agent, "instructions", None)
